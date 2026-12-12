@@ -1,0 +1,35 @@
+# Tasks
+
+Each task lists the paths it may touch and how it is accepted.
+
+## SB-1 Inbound webhook
+Paths: `internal/webhook`
+Accepted when: signatures are verified and the same message delivered five times starts one workflow.
+
+## SB-2 Workflow state
+Paths: `internal/workflow`
+Accepted when: every transition is persisted in Postgres, and a restart resumes each workflow where it stopped.
+
+## SB-3 Inventory client
+Paths: `internal/inventory`
+Accepted when: a retried reservation command produces one business effect against a test server built from the contract.
+
+## SB-4 Dispatch with durable reference
+Paths: `internal/dispatch`
+Accepted when: the reference is stored before any network call, and attempt status moves only along allowed transitions.
+
+## SB-5 Crash and callback tests
+Paths: `internal/dispatch` (tests only)
+Accepted when: crashes at the three points never cause an automatic duplicate send, and delayed, duplicated or missing callbacks leave the attempt in a correct state.
+
+## SB-6 Staff view
+Paths: `internal/staffview`
+Accepted when: an uncertain attempt appears with its order reference and last evidence, and no action resends it without a staff decision.
+
+## SB-7 Last-bag scenario
+Paths: `test/scenario`
+Accepted when: a buyer requests the last unit while a disconnected clerk takes payment for it; payment, reservation and fulfillment appear separately and the bot's reply follows the chosen policy.
+
+## SB-8 Real provider check
+Paths: `docs/provider-check.md`
+Accepted when: the callback correlation is tested against the real provider path with the intended API version, and differences from the simulation are written down.
