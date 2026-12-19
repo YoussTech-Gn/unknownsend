@@ -2,6 +2,8 @@ package inventory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,77 +14,126 @@ import (
 	"testing"
 )
 
-// contractServer is a test server built from the local contract copy. It stores
-// each operation key with its result.
+const contractSHA256 = "85e671a3fdd8e465ac335c5dda866ccc32b40d3376ae20a556e36d647ba5324c"
+const contractCommit = "48a29c4232948802a72d319ee31acc4f7b36282d"
+
+// contractServer is a test server built from the copied daftar-sync contract.
 type contractServer struct {
 	mu      sync.Mutex
-	stock   int
-	results map[string]Result
-	effects int
+	known   map[int64]int64
+	results map[string]stored
+	orders  int
+}
+
+type stored struct {
+	body   string
+	result Result
 }
 
 func (s *contractServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/availability":
-		s.mu.Lock()
-		available := s.stock
-		s.mu.Unlock()
-		if err := json.NewEncoder(w).Encode(map[string]any{"item": r.URL.Query().Get("item"), "available": available}); err != nil {
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/items/") && strings.HasSuffix(r.URL.Path, "/availability"):
+		itemText := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/items/"), "/availability")
+		var item int64
+		if _, err := parseItem(itemText, &item); err != nil {
+			http.NotFound(w, r)
 			return
 		}
-	case r.Method == http.MethodPost && r.URL.Path == "/reservations":
+		s.mu.Lock()
+		onHand, ok := s.known[item]
+		s.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"item": item, "onHand": onHand, "isPromise": false})
+	case r.Method == http.MethodPost && r.URL.Path == "/orders":
 		key := r.Header.Get("Operation-Key")
 		if key == "" {
 			http.Error(w, "missing operation key", http.StatusBadRequest)
 			return
 		}
 		var req struct {
-			Item     string `json:"item"`
-			Quantity int    `json:"quantity"`
+			Item     int64 `json:"item"`
+			Quantity int64 `json:"quantity"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
+		canonical := strings.TrimSpace(string(mustJSON(req)))
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if stored, ok := s.results[key]; ok {
-			if err := json.NewEncoder(w).Encode(stored); err != nil {
+		if prev, ok := s.results[key]; ok {
+			if prev.body != canonical {
+				http.Error(w, "conflict", http.StatusConflict)
 				return
 			}
+			_ = json.NewEncoder(w).Encode(prev.result)
 			return
 		}
-		outcome := Refused
-		if s.stock >= req.Quantity {
-			s.stock -= req.Quantity
-			outcome = Reserved
-			s.effects++
+		var result Result
+		if _, ok := s.known[req.Item]; !ok {
+			result = Result{Outcome: Refused, Reason: "unknown_item"}
+		} else if req.Quantity < 1 {
+			result = Result{Outcome: Refused, Reason: "invalid_quantity"}
+		} else {
+			s.orders++
+			result = Result{Outcome: Received, Order: "0-0"}
 		}
-		stored := Result{OperationKey: key, Outcome: outcome}
-		s.results[key] = stored
-		if err := json.NewEncoder(w).Encode(stored); err != nil {
-			return
-		}
+		s.results[key] = stored{body: canonical, result: result}
+		_ = json.NewEncoder(w).Encode(result)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func TestContractCopyNamesOperationKeyAndOutcomes(t *testing.T) {
+func parseItem(text string, item *int64) (int, error) {
+	n, err := json.Number(text).Int64()
+	if err != nil {
+		return 0, err
+	}
+	*item = n
+	return 0, nil
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func TestContractCopyIsTheNamedDaftarSyncCommit(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("testdata", "openapi.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	sum := sha256.Sum256(body)
+	if hex.EncodeToString(sum[:]) != contractSHA256 {
+		t.Fatalf("contract copy hash %s", hex.EncodeToString(sum[:]))
+	}
+	source, err := os.ReadFile(filepath.Join("testdata", "SOURCE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(source), contractCommit) {
+		t.Fatalf("SOURCE does not name commit %s", contractCommit)
+	}
 	text := string(body)
-	for _, want := range []string{"Operation-Key", "reserved", "refused", "/availability", "/reservations"} {
+	for _, want := range []string{"Operation-Key", "received", "refused", "/items/{item}/availability", "/orders"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("contract copy missing %s", want)
 		}
 	}
+	if strings.Contains(text, "reserved") && strings.Contains(text, "/reservations") {
+		t.Fatal("contract copy still describes the old reservation API")
+	}
 }
 
-func TestRetriedReservationHasOneBusinessEffect(t *testing.T) {
-	serverState := &contractServer{stock: 1, results: make(map[string]Result)}
+func TestRetriedOrderHasOneBusinessEffect(t *testing.T) {
+	serverState := &contractServer{known: map[int64]int64{7: 1}, results: map[string]stored{}}
 	server := httptest.NewServer(serverState)
 	t.Cleanup(server.Close)
 
@@ -91,50 +142,79 @@ func TestRetriedReservationHasOneBusinessEffect(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	first, err := client.Reserve(ctx, "op-1", "rice", 1)
+	first, err := client.PlaceOrder(ctx, "op-1", 7, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := client.Reserve(ctx, "op-1", "rice", 1)
+	second, err := client.PlaceOrder(ctx, "op-1", 7, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first != second {
 		t.Fatalf("retry returned %+v, first result %+v", second, first)
 	}
-	if first.Outcome != Reserved {
+	if first.Outcome != Received {
 		t.Fatalf("outcome %s", first.Outcome)
 	}
 	serverState.mu.Lock()
-	effects := serverState.effects
-	stock := serverState.stock
+	orders := serverState.orders
+	onHand := serverState.known[7]
 	serverState.mu.Unlock()
-	if effects != 1 {
-		t.Fatalf("reservation effects %d, want 1", effects)
+	if orders != 1 {
+		t.Fatalf("orders %d, want 1", orders)
 	}
-	if stock != 0 {
-		t.Fatalf("stock %d, want 0", stock)
+	if onHand != 1 {
+		t.Fatalf("on hand %d, want 1: an order does not take stock", onHand)
 	}
 }
 
-func TestDifferentKeysAreSeparateReservations(t *testing.T) {
-	serverState := &contractServer{stock: 1, results: make(map[string]Result)}
+func TestOrderAboveStockIsStillReceived(t *testing.T) {
+	serverState := &contractServer{known: map[int64]int64{7: 1}, results: map[string]stored{}}
 	server := httptest.NewServer(serverState)
 	t.Cleanup(server.Close)
 	client, err := New(server.URL, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	first, err := client.Reserve(ctx, "op-a", "rice", 1)
+	result, err := client.PlaceOrder(context.Background(), "op-a", 7, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := client.Reserve(ctx, "op-b", "rice", 1)
+	if result.Outcome != Received {
+		t.Fatalf("outcome %s", result.Outcome)
+	}
+}
+
+func TestUnknownItemIsRefused(t *testing.T) {
+	serverState := &contractServer{known: map[int64]int64{7: 1}, results: map[string]stored{}}
+	server := httptest.NewServer(serverState)
+	t.Cleanup(server.Close)
+	client, err := New(server.URL, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Outcome != Reserved || second.Outcome != Refused {
-		t.Fatalf("outcomes %s then %s", first.Outcome, second.Outcome)
+	result, err := client.PlaceOrder(context.Background(), "op-b", 8, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != Refused || result.Reason != "unknown_item" {
+		t.Fatalf("result %+v", result)
+	}
+}
+
+func TestAvailabilityIsAHintAndNeverAPromise(t *testing.T) {
+	serverState := &contractServer{known: map[int64]int64{7: 1}, results: map[string]stored{}}
+	server := httptest.NewServer(serverState)
+	t.Cleanup(server.Close)
+	client, err := New(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hint, err := client.Availability(context.Background(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hint.OnHand != 1 || hint.IsPromise {
+		t.Fatalf("hint %+v", hint)
 	}
 }

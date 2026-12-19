@@ -14,6 +14,10 @@ Accepted when: every transition is persisted in Postgres, and a restart resumes 
 Paths: `internal/inventory`
 Accepted when: a retried reservation command produces one business effect against a test server built from the contract.
 
+## SB-3b Align the inventory client with the daftar-sync contract
+Paths: `internal/inventory`
+Accepted when: `internal/inventory/testdata/openapi.yaml` is an exact copy of daftar-sync's `contract/openapi.yaml` at a named commit, and the client's outcomes and requests match it.
+
 ## SB-4 Dispatch with durable reference
 Paths: `internal/dispatch`
 Accepted when: the reference is stored before any network call, and attempt status moves only along allowed transitions.
