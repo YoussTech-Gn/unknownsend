@@ -9,20 +9,29 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
-// Outcome is the stored result of one reservation command.
+// Outcome is the stored result of one order command.
 type Outcome string
 
 const (
-	Reserved Outcome = "reserved"
+	Received Outcome = "received"
 	Refused  Outcome = "refused"
 )
 
 // Result is what the receiving side stored for an operation key.
 type Result struct {
-	OperationKey string  `json:"operation_key"`
-	Outcome      Outcome `json:"outcome"`
+	Outcome Outcome `json:"outcome"`
+	Order   string  `json:"order,omitempty"`
+	Reason  string  `json:"reason,omitempty"`
+}
+
+// Availability is the stock hint for one item. IsPromise is always false.
+type Availability struct {
+	Item      int64 `json:"item"`
+	OnHand    int64 `json:"onHand"`
+	IsPromise bool  `json:"isPromise"`
 }
 
 // Client talks to the inventory contract.
@@ -46,47 +55,42 @@ func New(baseURL string, httpClient *http.Client) (*Client, error) {
 	return &Client{base: parsed, http: httpClient}, nil
 }
 
-// Availability returns the units the contract reports for item.
-func (c *Client) Availability(ctx context.Context, item string) (int, error) {
-	endpoint := c.base.ResolveReference(&url.URL{Path: "/availability"})
-	query := endpoint.Query()
-	query.Set("item", item)
-	endpoint.RawQuery = query.Encode()
+// Availability returns the contract hint for item.
+func (c *Client) Availability(ctx context.Context, item int64) (Availability, error) {
+	endpoint := c.base.ResolveReference(&url.URL{Path: "/items/" + strconv.FormatInt(item, 10) + "/availability"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return 0, err
+		return Availability{}, err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, err
+		return Availability{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("availability status %d", resp.StatusCode)
+		return Availability{}, fmt.Errorf("availability status %d", resp.StatusCode)
 	}
-	var body struct {
-		Available int `json:"available"`
-	}
+	var body Availability
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return 0, err
+		return Availability{}, err
 	}
-	return body.Available, nil
+	if body.IsPromise {
+		return Availability{}, errors.New("availability claimed a promise")
+	}
+	return body, nil
 }
 
-// Reserve sends one reservation command. Retrying with the same operation key
-// returns the result already stored for that key.
-func (c *Client) Reserve(ctx context.Context, operationKey, item string, quantity int) (Result, error) {
+// PlaceOrder records one order. Retrying with the same operation key returns
+// the result already stored for that key.
+func (c *Client) PlaceOrder(ctx context.Context, operationKey string, item int64, quantity int64) (Result, error) {
 	if operationKey == "" {
 		return Result{}, errors.New("operation key is empty")
-	}
-	if item == "" || quantity < 1 {
-		return Result{}, errors.New("reservation needs an item and a positive quantity")
 	}
 	payload, err := json.Marshal(map[string]any{"item": item, "quantity": quantity})
 	if err != nil {
 		return Result{}, err
 	}
-	endpoint := c.base.ResolveReference(&url.URL{Path: "/reservations"})
+	endpoint := c.base.ResolveReference(&url.URL{Path: "/orders"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(payload))
 	if err != nil {
 		return Result{}, err
@@ -103,14 +107,14 @@ func (c *Client) Reserve(ctx context.Context, operationKey, item string, quantit
 		return Result{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Result{}, fmt.Errorf("reservation status %d", resp.StatusCode)
+		return Result{}, fmt.Errorf("order status %d", resp.StatusCode)
 	}
 	var result Result
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return Result{}, err
 	}
-	if result.OperationKey != operationKey {
-		return Result{}, fmt.Errorf("reservation result names key %s, want %s", result.OperationKey, operationKey)
+	if result.Outcome != Received && result.Outcome != Refused {
+		return Result{}, fmt.Errorf("order outcome %s", result.Outcome)
 	}
 	return result, nil
 }
