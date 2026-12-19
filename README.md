@@ -1,112 +1,125 @@
 # sabar
 
-A WhatsApp order workflow that stays honest after a crash. One inbound message starts one workflow, a retried order command has one business effect, and an outbound send whose outcome is uncertain is shown to staff instead of being sent again blindly.
+**A WhatsApp order bot that stays honest when things break. One message makes one order, and a reply that may already have gone out is never sent again on a guess.**
 
-## What exists
+## Why it exists
 
-| Path | Purpose |
-| --- | --- |
-| `cmd/sabar` | one process that reads configuration from the environment and serves `POST /webhook` |
-| `internal/webhook` | verify `X-Hub-Signature-256`, answer the provider's GET verification, and drop a repeated inbound message id |
-| `internal/workflow` | workflow state in Postgres |
-| `internal/inventory` | client for the daftar-sync inventory contract |
-| `internal/provider` | send a text message to the configured provider URL |
-| `internal/dispatch` | outbound attempts and their status, stored in a file |
-| `internal/app` | wire webhook, workflow, inventory and dispatch |
-| `internal/staffview` | staff page for uncertain attempts |
-| `docs/provider-check.md` | documentation comparison with the WhatsApp Cloud API; not a live provider test |
-| `test/scenario` | last-bag scenario; skipped unless the `scenario` build tag is set |
+Shops that take orders over WhatsApp run into the same failures: the provider repeats a message, a server restarts in the middle of a reply, a network call times out. Most bots then create a second order or send the customer a second message, or silently drop the problem. sabar is built so that each of those moments has one safe outcome, and anything it cannot be sure about goes to a person.
 
-The process serves only `/webhook`. `GET /webhook` answers the provider's endpoint verification when `SABAR_VERIFY_TOKEN` is set, and is rejected otherwise. There is no TLS listener. The staff view is a package with tests; `cmd/sabar` does not serve it.
+## What it does
 
-An inbound text of the form `order <item> <quantity>` places an order through the inventory client. A received order is acknowledged with the English text in `internal/app/text.go`. A refused order sends no reply.
+- **Checks every incoming message.** It verifies the provider's signature and ignores a message id it has already seen.
+- **Places the order once.** A customer writes `order <item> <quantity>`. sabar asks the shop's stock service ([daftar-sync](https://github.com/YoussTech-Gn/daftar-sync)) with a key that makes a retry harmless.
+- **Promises nothing it cannot keep.** The reply says `Request received. Awaiting confirmation.` It never says the item is reserved.
+- **Writes before it sends.** Each outgoing reply gets a saved reference before any network call. After a crash, a reply whose fate is unknown is marked *unknown* for staff, not sent again.
 
-## How to run it
+## Quick start
 
-`go.mod` requires Go 1.24. Tests that touch workflow state need Postgres. When `SABAR_DATABASE_URL` is unset, those tests start a throwaway Postgres with Docker.
+You need Go 1.24 and Docker (for a local Postgres).
 
-```
-gofmt -l .
+Run the checks:
+
+```sh
 go vet ./...
 go test -race ./...
 ```
 
-`gofmt -l .` prints nothing when every Go file is formatted.
+Tests that need Postgres start a throwaway one in Docker when `SABAR_DATABASE_URL` is not set.
 
-The service needs these variables: `SABAR_DATABASE_URL`, `SABAR_APP_SECRET`, `SABAR_INVENTORY_URL`, `SABAR_PROVIDER_URL`, `SABAR_PROVIDER_TOKEN`, `SABAR_PROVIDER_PHONE_ID`. `SABAR_VERIFY_TOKEN` is optional: it is the verify token entered in the provider's webhook settings, and without it the provider cannot verify the endpoint. `SABAR_LISTEN` defaults to `127.0.0.1:8080`. `SABAR_DISPATCH_PATH` defaults to `attempts.json`.
+Start the service locally, with placeholder addresses and no call to WhatsApp:
 
-```
-go run ./cmd/sabar
-```
-
-With those variables unset, the process exits 1 and logs `configuration is incomplete`.
-
-A local start with dummy inventory and provider URLs, and no call to WhatsApp. It needs a Postgres that matches the database URL below; one way is a throwaway container:
-
-```
-docker run -d --rm --name sabar-readme-pg -p 5432:5432 \
+```sh
+docker run -d --rm --name sabar-pg -p 5432:5432 \
   -e POSTGRES_USER=sabar -e POSTGRES_PASSWORD=sabar -e POSTGRES_DB=sabar postgres:16
-```
 
-Then start the service:
-
-```
 SABAR_LISTEN=127.0.0.1:18081 \
-SABAR_DATABASE_URL=postgres://sabar:sabar@127.0.0.1:5432/sabar?sslmode=disable \
-SABAR_APP_SECRET=readme-check-secret \
+SABAR_DATABASE_URL='postgres://sabar:sabar@127.0.0.1:5432/sabar?sslmode=disable' \
+SABAR_APP_SECRET=local-secret \
+SABAR_VERIFY_TOKEN=local-verify \
 SABAR_INVENTORY_URL=http://127.0.0.1:9 \
 SABAR_PROVIDER_URL=http://127.0.0.1:9 \
-SABAR_PROVIDER_TOKEN=readme-check-token \
-SABAR_PROVIDER_PHONE_ID=readme-check-phone \
-SABAR_DISPATCH_PATH=/tmp/sabar-readme-attempts.json \
+SABAR_PROVIDER_TOKEN=local-token \
+SABAR_PROVIDER_PHONE_ID=local-phone \
+SABAR_DISPATCH_PATH=/tmp/sabar-attempts.json \
 go run ./cmd/sabar
 ```
 
-The process logged `listening` with that address. Then:
+In another terminal:
 
+```sh
+curl 'http://127.0.0.1:18081/webhook?hub.mode=subscribe&hub.verify_token=local-verify&hub.challenge=12345'
+curl -X POST http://127.0.0.1:18081/webhook -d '{}'
 ```
-curl -sS http://127.0.0.1:18081/webhook
-curl -sS -X POST http://127.0.0.1:18081/webhook -d '{}'
-curl -sS http://127.0.0.1:18081/
-```
 
-`GET /webhook` answered HTTP 405 and `method not allowed`. The unsigned POST answered HTTP 401 and `invalid signature`. `/` answered HTTP 404. `docker stop sabar-readme-pg` removes the container.
+The first answers `12345`, the way WhatsApp expects when you register a webhook. The second answers `invalid signature`, because the message is not signed. Stop Postgres with `docker stop sabar-pg`.
 
-The last-bag scenario is not part of `go test ./...`. It needs a daftar-sync server binary, Postgres, `python3` and the `scenario` build tag, as written in `test/scenario/doc.go`:
+| Variable | Meaning |
+| --- | --- |
+| `SABAR_DATABASE_URL` | Postgres for order workflows (required) |
+| `SABAR_APP_SECRET` | secret used to check message signatures (required) |
+| `SABAR_INVENTORY_URL` | address of the daftar-sync server (required) |
+| `SABAR_PROVIDER_URL`, `SABAR_PROVIDER_TOKEN`, `SABAR_PROVIDER_PHONE_ID` | where and how replies are sent (required) |
+| `SABAR_VERIFY_TOKEN` | token for the provider's webhook check; without it `GET /webhook` is refused |
+| `SABAR_LISTEN` | listen address, default `127.0.0.1:8080` |
+| `SABAR_DISPATCH_PATH` | file for outgoing attempts, default `attempts.json` |
 
-```
+If a required variable is missing, the process logs `configuration is incomplete` and exits 1.
+
+## Status
+
+Early. The core paths work and are tested. It has never talked to the real WhatsApp service.
+
+**Works today**
+
+- Signed webhook, duplicate message filter, and the provider's webhook check.
+- Order workflows stored in Postgres, and orders placed through the daftar-sync stock API.
+- Outgoing replies tracked through `pending`, `accepted`, `delivered`, `failed` and `unknown`, with crash tests at each step.
+- An end-to-end "last bag" test: a WhatsApp buyer and an offline shop clerk pay for the same last item, and both orders end up flagged for staff.
+
+**Not yet**
+
+- **Not verified against WhatsApp.** No live message was sent and no live callback was seen. [docs/provider-check.md](docs/provider-check.md) compares the code with the official documentation only.
+- The staff page for *unknown* replies exists as a tested package, but the service does not serve it yet.
+- Outgoing attempts are saved in a file, not in Postgres.
+- No HTTPS. Put it behind a proxy that handles TLS.
+- What the bot may say before stock is confirmed is still an open decision.
+
+## How it is tested
+
+CI runs `gofmt`, `go vet` and `go test -race` on every change, with tests for:
+
+- forced crashes before a send, after the provider accepts it, and after the receipt is saved;
+- status callbacks that arrive late, twice, or never;
+- signature checks, repeated messages, and the webhook check.
+
+The "last bag" test runs against a real daftar-sync server and needs the `scenario` build tag, Postgres and `python3`:
+
+```sh
 DAFTAR_SYNC_BIN=/path/to/daftar-sync/target/debug/server \
-SABAR_DATABASE_URL=postgres://sabar:sabar@127.0.0.1:5432/sabar?sslmode=disable \
+SABAR_DATABASE_URL='postgres://sabar:sabar@127.0.0.1:5432/sabar?sslmode=disable' \
 go test -race -count=1 -tags scenario ./test/scenario
 ```
 
-Run on 19 December 2026 against daftar-sync `56445ac` and Postgres 16, `TestLastBag` passed. The `last-bag-scenario` CI job runs the same command against that daftar-sync commit. It is skipped while this repository is private, because the workflow token cannot read the private daftar-sync repository.
+CI runs it against a pinned daftar-sync commit once both repositories are public. While they are private, run it by hand.
 
-## Open limits
+## Project layout
 
-- Not tested against the real provider. `docs/provider-check.md` records a documentation comparison. Callback correlation, live signatures, and status webhooks from WhatsApp were not observed.
-- `docs/TASKS.md` still accepts SB-8 only when callback correlation is tested against the real provider path. That test was not run. The owner has not supplied provider credentials.
-- The repository does not name an intended Graph API version. The provider URL is configuration.
-- `GET` webhook verification is tested in the repository only, not against the provider. Without `SABAR_VERIFY_TOKEN` only `POST` is accepted.
-- The process listens with `http.ListenAndServe`. It does not terminate TLS.
-- `internal/staffview` is not mounted by `cmd/sabar`.
-- Dispatch attempts are stored in a file, not in Postgres.
-- `docs/DESIGN.md` still lists an open owner decision: what the bot may say before stock is confirmed. The current reply text acknowledges the request and does not promise stock.
-- The last-bag scenario runs in CI only once the repositories are public. While they are private it runs only by hand.
+```text
+cmd/sabar            the service: reads settings, serves POST and GET /webhook
+internal/webhook     signature check, provider check, duplicate filter
+internal/workflow    order workflow state in Postgres
+internal/inventory   client for the daftar-sync stock API
+internal/provider    sends a text reply to the provider
+internal/dispatch    outgoing attempts and their status
+internal/staffview   staff page for unknown replies (not served yet)
+internal/app         wires the parts together
+test/scenario        the end-to-end "last bag" test
+docs/                design, provider check, task list
+```
 
-## Verification
+## Contributing
 
-Verified by running, on 19 December 2026, from this repository, with Go 1.24.13 and a local Postgres 16:
-
-- `gofmt -l .` printed nothing and exited 0.
-- `go vet ./...` exited 0.
-- `go test -race ./...` exited 0. Packages with tests: `internal/app`, `internal/dispatch`, `internal/inventory`, `internal/provider`, `internal/staffview`, `internal/webhook`, `internal/workflow`. `cmd/sabar` and `test/scenario` reported no test files.
-- `go run ./cmd/sabar` with the required variables unset exited 1 and logged `configuration is incomplete`.
-- The local start and the three `curl` commands above produced the results listed under How to run it. The dummy token and secret were local check values, not provider credentials.
-
-Read in the repository: the package list, `cmd/sabar/main.go`, `internal/app/config.go`, `internal/app/app.go`, `internal/webhook/handler.go`, `docs/DESIGN.md`, `docs/TASKS.md`, `docs/provider-check.md`, and `test/scenario/doc.go`.
-
-Assumed: nothing outside this repository. No live WhatsApp call and no live model call was made.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Open work is listed in [docs/TASKS.md](docs/TASKS.md).
 
 ## License
 
