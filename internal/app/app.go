@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,6 +22,9 @@ import (
 )
 
 type bodyKey struct{}
+
+// errNotOrder marks a message whose text is not a valid order.
+var errNotOrder = errors.New("message is not an order")
 
 // App is one running service.
 type App struct {
@@ -105,14 +109,33 @@ func (a *App) serveWebhook(w http.ResponseWriter, r *http.Request) {
 func (a *App) Start(ctx context.Context, messageID string) error {
 	body, _ := ctx.Value(bodyKey{}).([]byte)
 	inbound, err := parseInbound(body, messageID)
+	if errors.Is(err, errNotOrder) {
+		// Text that is not an order is not an error the provider can fix by
+		// sending it again, so it is acknowledged and ignored.
+		a.log.Info("message is not an order", "message_id", messageID)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	if err := a.workflows.Start(ctx, messageID); err != nil {
 		return err
 	}
-	if err := a.workflows.Transition(ctx, messageID, workflow.InProgress); err != nil {
+	current, err := a.workflows.Get(ctx, messageID)
+	if err != nil {
 		return err
+	}
+	switch current.State {
+	case workflow.Done:
+		// A redelivery of a message that is already handled.
+		return nil
+	case workflow.Received:
+		if err := a.workflows.Transition(ctx, messageID, workflow.InProgress); err != nil {
+			return err
+		}
+	case workflow.InProgress:
+		// An earlier attempt stopped part way. The order key and the saved
+		// send reference make each remaining step safe to repeat.
 	}
 	result, err := a.inventory.PlaceOrder(ctx, messageID, inbound.item, int64(inbound.quantity))
 	if err != nil {
@@ -184,15 +207,15 @@ func parseInbound(body []byte, messageID string) (inboundMessage, error) {
 func parseOrder(text string) (int64, int, error) {
 	fields := strings.Fields(text)
 	if len(fields) != 3 || fields[0] != "order" {
-		return 0, 0, fmt.Errorf("order text must be: order <item> <quantity>")
+		return 0, 0, fmt.Errorf("%w: text must be: order <item> <quantity>", errNotOrder)
 	}
 	item, err := strconv.ParseInt(fields[1], 10, 64)
 	if err != nil || item < 0 {
-		return 0, 0, fmt.Errorf("order item is not a non-negative integer")
+		return 0, 0, fmt.Errorf("%w: item is not a non-negative integer", errNotOrder)
 	}
 	quantity, err := strconv.Atoi(fields[2])
 	if err != nil || quantity < 1 {
-		return 0, 0, fmt.Errorf("order quantity is not a positive integer")
+		return 0, 0, fmt.Errorf("%w: quantity is not a positive integer", errNotOrder)
 	}
 	return item, quantity, nil
 }

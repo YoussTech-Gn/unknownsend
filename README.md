@@ -8,10 +8,10 @@ Shops that take orders over WhatsApp run into the same failures: the provider re
 
 ## What it does
 
-- **Checks every incoming message.** It verifies the provider's signature and ignores a message id it has already seen.
+- **Checks every incoming message.** It verifies the provider's signature. A message that arrives twice does not make a second order, and a message that is not an order is ignored.
 - **Places the order once.** A customer writes `order <item> <quantity>`. UnknownSend asks the shop's stock service ([SaleFacts](https://github.com/YoussTech-Gn/salefacts)) with a key that makes a retry harmless.
 - **Promises nothing it cannot keep.** The reply says `Request received. Awaiting confirmation.` It never says the item is reserved.
-- **Writes before it sends.** Each outgoing reply gets a saved reference before any network call. After a crash, a reply whose fate is unknown is marked *unknown* for staff, not sent again.
+- **Writes before it sends.** Each outgoing reply gets a saved reference before any network call. After a crash, a reply whose fate is unknown is marked *unknown* and is not sent again. A staff page for these exists but is not served yet.
 
 ## Quick start
 
@@ -71,13 +71,15 @@ Early. The core paths work and are tested. It has never talked to the real Whats
 
 **Works today**
 
-- Signed webhook, duplicate message filter, and the provider's webhook check.
+- Signed webhook, a repeated message handled once, and the provider's webhook check.
 - Order workflows stored in Postgres, and orders placed through the SaleFacts stock API.
 - Outgoing replies tracked through `pending`, `accepted`, `delivered`, `failed` and `unknown`, with crash tests at each step.
-- An end-to-end "last bag" test: a WhatsApp buyer and an offline shop clerk pay for the same last item, and both orders end up flagged for staff.
+- An end-to-end "last bag" test: a WhatsApp buyer and an offline shop clerk pay for the same last item, and both orders end up flagged for staff. The clerk's sale is written straight into the ledger file; no real phones are involved.
 
 **Not yet**
 
+- **No automatic resume after a restart.** An order that stopped part way finishes only when the provider sends the same message again. Nothing scans unfinished orders at startup.
+- **Delivery status callbacks are ignored.** A reply stays *accepted* or *unknown*; the provider's later "delivered" or "failed" notices are not applied.
 - **Not verified against WhatsApp.** No live message was sent and no live callback was seen. [docs/provider-check.md](docs/provider-check.md) compares the code with the official documentation only.
 - The staff page for *unknown* replies exists as a tested package, but the service does not serve it yet.
 - Outgoing attempts are saved in a file, not in Postgres.

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -397,4 +398,141 @@ func inboundBody(id, from, text string) []byte {
 		panic(err)
 	}
 	return body
+}
+
+// flakyInventory answers the first failures calls with 503, then delegates.
+type flakyInventory struct {
+	next     http.Handler
+	failures int32
+	calls    int32
+}
+
+func (f *flakyInventory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if atomic.AddInt32(&f.calls, 1) <= f.failures {
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	f.next.ServeHTTP(w, r)
+}
+
+func openServiceFor(t *testing.T, invHandler http.Handler, prov *providerFake) (*App, Config) {
+	t.Helper()
+	invServer := httptest.NewServer(invHandler)
+	t.Cleanup(invServer.Close)
+	provServer := httptest.NewServer(prov)
+	t.Cleanup(provServer.Close)
+	cfg := Config{
+		Listen:        "127.0.0.1:0",
+		DatabaseURL:   os.Getenv("UNKNOWNSEND_DATABASE_URL"),
+		AppSecret:     testSecret,
+		InventoryURL:  invServer.URL,
+		ProviderURL:   provServer.URL,
+		ProviderToken: testToken,
+		ProviderPhone: "phone-1",
+		DispatchPath:  filepath.Join(t.TempDir(), "attempts.json"),
+	}
+	service, err := Open(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	return service, cfg
+}
+
+func TestRedeliveryAfterInventoryFailureCompletesTheOrder(t *testing.T) {
+	inv := &inventoryFake{results: map[string]map[string]any{}}
+	flaky := &flakyInventory{next: inv, failures: 1}
+	prov := &providerFake{}
+	service, cfg := openServiceFor(t, flaky, prov)
+
+	id := fmt.Sprintf("wamid.retry.%d", time.Now().UnixNano())
+	body := inboundBody(id, "15550001", "order 7 1")
+
+	rec := httptest.NewRecorder()
+	service.Handler().ServeHTTP(rec, signedRequest(body, testSecret))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("first delivery status %d, want 500 so the provider retries", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	service.Handler().ServeHTTP(rec, signedRequest(body, testSecret))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("redelivery status %d, want 200", rec.Code)
+	}
+
+	store, err := workflow.Open(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	wf, err := store.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wf.State != workflow.Done {
+		t.Fatalf("workflow state %s, want done", wf.State)
+	}
+	inv.mu.Lock()
+	orders := inv.orders
+	inv.mu.Unlock()
+	prov.mu.Lock()
+	sends := prov.sends
+	prov.mu.Unlock()
+	if orders != 1 || sends != 1 {
+		t.Fatalf("orders %d sends %d, want 1 and 1", orders, sends)
+	}
+}
+
+func TestRedeliveryAfterRestartResumesAnInProgressWorkflow(t *testing.T) {
+	inv := &inventoryFake{results: map[string]map[string]any{}}
+	prov := &providerFake{}
+	service, cfg := openServiceFor(t, inv, prov)
+
+	id := fmt.Sprintf("wamid.restart.%d", time.Now().UnixNano())
+	store, err := workflow.Open(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	// The state a process leaves behind when it stops after in_progress.
+	if err := store.Start(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Transition(context.Background(), id, workflow.InProgress); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	service.Handler().ServeHTTP(rec, signedRequest(inboundBody(id, "15550001", "order 7 1"), testSecret))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	wf, err := store.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wf.State != workflow.Done {
+		t.Fatalf("workflow state %s, want done", wf.State)
+	}
+}
+
+func TestTextThatIsNotAnOrderIsAcknowledgedWithoutAnOrder(t *testing.T) {
+	inv := &inventoryFake{results: map[string]map[string]any{}}
+	prov := &providerFake{}
+	service, _ := openServiceFor(t, inv, prov)
+
+	rec := httptest.NewRecorder()
+	body := inboundBody(fmt.Sprintf("wamid.hello.%d", time.Now().UnixNano()), "15550001", "hello")
+	service.Handler().ServeHTTP(rec, signedRequest(body, testSecret))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
+	}
+	inv.mu.Lock()
+	orders := inv.orders
+	inv.mu.Unlock()
+	prov.mu.Lock()
+	sends := prov.sends
+	prov.mu.Unlock()
+	if orders != 0 || sends != 0 {
+		t.Fatalf("orders %d sends %d, want none", orders, sends)
+	}
 }
