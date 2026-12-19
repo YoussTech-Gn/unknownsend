@@ -1,0 +1,76 @@
+openapi: 3.0.3
+info:
+  title: daftar-sync inventory
+  version: 0.0.0
+  description: >
+    Local copy used until DS-8 is merged. A reservation command carries an
+    operation key. The receiving side stores that key with its result, so a
+    retry returns the stored result and does not reserve again.
+paths:
+  /availability:
+    get:
+      operationId: getAvailability
+      parameters:
+        - name: item
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Units currently available for the item.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Availability"
+  /reservations:
+    post:
+      operationId: reserve
+      parameters:
+        - name: Operation-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReservationRequest"
+      responses:
+        "200":
+          description: The stored result for this operation key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReservationResult"
+components:
+  schemas:
+    Availability:
+      type: object
+      required: [item, available]
+      properties:
+        item:
+          type: string
+        available:
+          type: integer
+          minimum: 0
+    ReservationRequest:
+      type: object
+      required: [item, quantity]
+      properties:
+        item:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+    ReservationResult:
+      type: object
+      required: [operation_key, outcome]
+      properties:
+        operation_key:
+          type: string
+        outcome:
+          type: string
+          enum: [reserved, refused]
