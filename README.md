@@ -41,7 +41,14 @@ go run ./cmd/sabar
 
 With those variables unset, the process exits 1 and logs `configuration is incomplete`.
 
-A local start with dummy inventory and provider URLs, and no call to WhatsApp:
+A local start with dummy inventory and provider URLs, and no call to WhatsApp. It needs a Postgres that matches the database URL below; one way is a throwaway container:
+
+```
+docker run -d --rm --name sabar-readme-pg -p 5432:5432 \
+  -e POSTGRES_USER=sabar -e POSTGRES_PASSWORD=sabar -e POSTGRES_DB=sabar postgres:16
+```
+
+Then start the service:
 
 ```
 SABAR_LISTEN=127.0.0.1:18081 \
@@ -63,7 +70,7 @@ curl -sS -X POST http://127.0.0.1:18081/webhook -d '{}'
 curl -sS http://127.0.0.1:18081/
 ```
 
-`GET /webhook` answered HTTP 405 and `method not allowed`. The unsigned POST answered HTTP 401 and `invalid signature`. `/` answered HTTP 404.
+`GET /webhook` answered HTTP 405 and `method not allowed`. The unsigned POST answered HTTP 401 and `invalid signature`. `/` answered HTTP 404. `docker stop sabar-readme-pg` removes the container.
 
 The last-bag scenario is not part of `go test ./...`. It needs a daftar-sync server binary and the `scenario` build tag, as written in `test/scenario/doc.go`. That command was not run for this README.
 
