@@ -65,7 +65,11 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 		sender:    provider.NewSender(client),
 		log:       log,
 	}
-	hook, err := webhook.New(cfg.AppSecret, app, log)
+	var options []webhook.Option
+	if cfg.VerifyToken != "" {
+		options = append(options, webhook.WithVerifyToken(cfg.VerifyToken))
+	}
+	hook, err := webhook.New(cfg.AppSecret, app, log, options...)
 	if err != nil {
 		_ = workflows.Close()
 		return nil, err
@@ -79,7 +83,7 @@ func (a *App) Close() error {
 	return a.workflows.Close()
 }
 
-// Handler serves POST /webhook.
+// Handler serves POST /webhook, and GET /webhook when a verify token is set.
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/webhook", http.HandlerFunc(a.serveWebhook))

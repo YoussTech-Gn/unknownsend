@@ -78,7 +78,7 @@ A successful send response means the API accepted the request, not that the mess
 
 Each item is a difference observed by reading the code and the documentation. None of these differences was confirmed or refuted by a live provider call.
 
-1. **GET verification.** Documentation requires a GET handler that checks `hub.verify_token` and returns `hub.challenge`. `internal/webhook` rejects GET with HTTP 405. Not tested against the real provider.
+1. **GET verification.** Documentation requires a GET handler that checks `hub.verify_token` and returns `hub.challenge`. When this check was written, `internal/webhook` rejected GET with HTTP 405. Since SB-10, with `SABAR_VERIFY_TOKEN` set, a GET with `hub.mode=subscribe` and the matching token is answered with HTTP 200 and the challenge, and any other GET with HTTP 403 or 400; without the variable GET is still refused with HTTP 405. Covered by repository tests only. Not tested against the real provider.
 
 2. **HTTPS.** Documentation requires a valid TLS certificate on the webhook endpoint. `cmd/sabar` listens with `http.ListenAndServe`. Not tested against the real provider.
 

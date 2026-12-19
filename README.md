@@ -7,7 +7,7 @@ A WhatsApp order workflow that stays honest after a crash. One inbound message s
 | Path | Purpose |
 | --- | --- |
 | `cmd/sabar` | one process that reads configuration from the environment and serves `POST /webhook` |
-| `internal/webhook` | verify `X-Hub-Signature-256` and drop a repeated inbound message id |
+| `internal/webhook` | verify `X-Hub-Signature-256`, answer the provider's GET verification, and drop a repeated inbound message id |
 | `internal/workflow` | workflow state in Postgres |
 | `internal/inventory` | client for the daftar-sync inventory contract |
 | `internal/provider` | send a text message to the configured provider URL |
@@ -17,7 +17,7 @@ A WhatsApp order workflow that stays honest after a crash. One inbound message s
 | `docs/provider-check.md` | documentation comparison with the WhatsApp Cloud API; not a live provider test |
 | `test/scenario` | last-bag scenario; skipped unless the `scenario` build tag is set |
 
-The process serves only `/webhook`. `GET /webhook` is rejected. There is no TLS listener. The staff view is a package with tests; `cmd/sabar` does not serve it.
+The process serves only `/webhook`. `GET /webhook` answers the provider's endpoint verification when `SABAR_VERIFY_TOKEN` is set, and is rejected otherwise. There is no TLS listener. The staff view is a package with tests; `cmd/sabar` does not serve it.
 
 An inbound text of the form `order <item> <quantity>` places an order through the inventory client. A received order is acknowledged with the English text in `internal/app/text.go`. A refused order sends no reply.
 
@@ -33,7 +33,7 @@ go test -race ./...
 
 `gofmt -l .` prints nothing when every Go file is formatted.
 
-The service needs these variables: `SABAR_DATABASE_URL`, `SABAR_APP_SECRET`, `SABAR_INVENTORY_URL`, `SABAR_PROVIDER_URL`, `SABAR_PROVIDER_TOKEN`, `SABAR_PROVIDER_PHONE_ID`. `SABAR_LISTEN` defaults to `127.0.0.1:8080`. `SABAR_DISPATCH_PATH` defaults to `attempts.json`.
+The service needs these variables: `SABAR_DATABASE_URL`, `SABAR_APP_SECRET`, `SABAR_INVENTORY_URL`, `SABAR_PROVIDER_URL`, `SABAR_PROVIDER_TOKEN`, `SABAR_PROVIDER_PHONE_ID`. `SABAR_VERIFY_TOKEN` is optional: it is the verify token entered in the provider's webhook settings, and without it the provider cannot verify the endpoint. `SABAR_LISTEN` defaults to `127.0.0.1:8080`. `SABAR_DISPATCH_PATH` defaults to `attempts.json`.
 
 ```
 go run ./cmd/sabar
@@ -79,7 +79,7 @@ The last-bag scenario is not part of `go test ./...`. It needs a daftar-sync ser
 - Not tested against the real provider. `docs/provider-check.md` records a documentation comparison. Callback correlation, live signatures, and status webhooks from WhatsApp were not observed.
 - `docs/TASKS.md` still accepts SB-8 only when callback correlation is tested against the real provider path. That test was not run. The owner has not supplied provider credentials.
 - The repository does not name an intended Graph API version. The provider URL is configuration.
-- `GET` webhook verification is not implemented. Only `POST` is accepted.
+- `GET` webhook verification is tested in the repository only, not against the provider. Without `SABAR_VERIFY_TOKEN` only `POST` is accepted.
 - The process listens with `http.ListenAndServe`. It does not terminate TLS.
 - `internal/staffview` is not mounted by `cmd/sabar`.
 - Dispatch attempts are stored in a file, not in Postgres.

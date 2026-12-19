@@ -11,6 +11,7 @@ type Config struct {
 	Listen        string
 	DatabaseURL   string
 	AppSecret     string
+	VerifyToken   string
 	InventoryURL  string
 	ProviderURL   string
 	ProviderToken string
@@ -19,11 +20,14 @@ type Config struct {
 }
 
 // ConfigFromEnv loads configuration. Every required variable must be set.
+// SABAR_VERIFY_TOKEN is optional: without it GET /webhook is refused and the
+// provider cannot verify the endpoint.
 func ConfigFromEnv() (Config, error) {
 	cfg := Config{
 		Listen:        envOr("SABAR_LISTEN", "127.0.0.1:8080"),
 		DatabaseURL:   os.Getenv("SABAR_DATABASE_URL"),
 		AppSecret:     os.Getenv("SABAR_APP_SECRET"),
+		VerifyToken:   os.Getenv("SABAR_VERIFY_TOKEN"),
 		InventoryURL:  os.Getenv("SABAR_INVENTORY_URL"),
 		ProviderURL:   os.Getenv("SABAR_PROVIDER_URL"),
 		ProviderToken: os.Getenv("SABAR_PROVIDER_TOKEN"),

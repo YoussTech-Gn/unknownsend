@@ -326,6 +326,44 @@ func TestConfigFromEnvRequiresSecretsWithoutPrintingThem(t *testing.T) {
 	}
 }
 
+func TestServiceAnswersProviderVerificationWhenATokenIsSet(t *testing.T) {
+	t.Setenv("SABAR_APP_SECRET", testSecret)
+	t.Setenv("SABAR_VERIFY_TOKEN", "verify-token-value")
+	t.Setenv("SABAR_INVENTORY_URL", "http://127.0.0.1:9")
+	t.Setenv("SABAR_PROVIDER_URL", "http://127.0.0.1:9")
+	t.Setenv("SABAR_PROVIDER_TOKEN", testToken)
+	t.Setenv("SABAR_PROVIDER_PHONE_ID", "phone-1")
+	t.Setenv("SABAR_DISPATCH_PATH", filepath.Join(t.TempDir(), "attempts.json"))
+	cfg, err := ConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	service, err := Open(context.Background(), cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet,
+		"/webhook?hub.mode=subscribe&hub.verify_token=verify-token-value&hub.challenge=8810", nil)
+	service.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != "8810" {
+		t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet,
+		"/webhook?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=8810", nil)
+	service.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("wrong token answered %d", rec.Code)
+	}
+	if strings.Contains(logs.String(), "verify-token-value") {
+		t.Fatal("the verify token was logged")
+	}
+}
+
 func signedRequest(body []byte, secret string) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewReader(body))
 	mac := hmac.New(sha256.New, []byte(secret))

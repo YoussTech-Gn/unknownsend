@@ -49,3 +49,7 @@ Accepted when: one process receives a webhook, creates a workflow, places the or
 ## DOC-1 README reflects what exists
 Paths: `README.md`
 Accepted when: every command in it was run and works, every claim matches merged code, and open limits are listed.
+
+## SB-10 Provider endpoint verification
+Paths: `internal/webhook`, `internal/app`, `docs/provider-check.md`, `README.md`
+Accepted when: with `SABAR_VERIFY_TOKEN` set, `GET /webhook` with `hub.mode=subscribe` and the matching `hub.verify_token` answers HTTP 200 with `hub.challenge` as plain text; any other GET answers a status other than 200 and echoes nothing; without the variable GET stays refused; the token is never logged; signed POST handling is unchanged.
