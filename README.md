@@ -102,7 +102,7 @@ UNKNOWNSEND_DATABASE_URL='postgres://unknownsend:unknownsend@127.0.0.1:5432/unkn
 go test -race -count=1 -tags scenario ./test/scenario
 ```
 
-CI runs it against a pinned SaleFacts commit once both repositories are public. While they are private, run it by hand.
+CI runs it against a pinned SaleFacts commit. To run it by hand, use the command above.
 
 ## Project layout
 
