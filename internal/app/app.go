@@ -110,7 +110,7 @@ func (a *App) Start(ctx context.Context, messageID string) error {
 	if err := a.workflows.Transition(ctx, messageID, workflow.InProgress); err != nil {
 		return err
 	}
-	result, err := a.inventory.Reserve(ctx, messageID, inbound.item, inbound.quantity)
+	result, err := a.inventory.PlaceOrder(ctx, messageID, inbound.item, int64(inbound.quantity))
 	if err != nil {
 		return err
 	}
@@ -128,7 +128,7 @@ func (a *App) Start(ctx context.Context, messageID string) error {
 
 type inboundMessage struct {
 	from     string
-	item     string
+	item     int64
 	quantity int
 }
 
@@ -171,15 +171,20 @@ func parseInbound(body []byte, messageID string) (inboundMessage, error) {
 	return inboundMessage{}, fmt.Errorf("inbound message %s is not in the webhook body", messageID)
 }
 
-// parseOrder reads "order <item> <quantity>".
-func parseOrder(text string) (string, int, error) {
+// parseOrder reads "order <item> <quantity>". Item is the integer id in the
+// daftar-sync contract.
+func parseOrder(text string) (int64, int, error) {
 	fields := strings.Fields(text)
 	if len(fields) != 3 || fields[0] != "order" {
-		return "", 0, fmt.Errorf("order text must be: order <item> <quantity>")
+		return 0, 0, fmt.Errorf("order text must be: order <item> <quantity>")
+	}
+	item, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil || item < 0 {
+		return 0, 0, fmt.Errorf("order item is not a non-negative integer")
 	}
 	quantity, err := strconv.Atoi(fields[2])
 	if err != nil || quantity < 1 {
-		return "", 0, fmt.Errorf("order quantity is not a positive integer")
+		return 0, 0, fmt.Errorf("order quantity is not a positive integer")
 	}
-	return fields[1], quantity, nil
+	return item, quantity, nil
 }

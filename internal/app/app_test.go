@@ -98,7 +98,7 @@ type inventoryFake struct {
 }
 
 func (s *inventoryFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || r.URL.Path != "/reservations" {
+	if r.Method != http.MethodPost || r.URL.Path != "/orders" {
 		http.NotFound(w, r)
 		return
 	}
@@ -110,7 +110,7 @@ func (s *inventoryFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.orders++
-	stored := map[string]any{"operation_key": key, "outcome": "reserved"}
+	stored := map[string]any{"outcome": "received", "order": "0-0"}
 	s.results[key] = stored
 	_ = json.NewEncoder(w).Encode(stored)
 }
@@ -158,7 +158,7 @@ func TestWebhookPlacesOrderAndSendsReply(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = service.Close() })
 
-	body := inboundBody("wamid.in.1", "15550001", "order rice 1")
+	body := inboundBody("wamid.in.1", "15550001", "order 7 1")
 	req := signedRequest(body, testSecret)
 	rec := httptest.NewRecorder()
 	service.Handler().ServeHTTP(rec, req)
