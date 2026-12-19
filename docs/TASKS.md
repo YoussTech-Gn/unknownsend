@@ -22,6 +22,10 @@ Accepted when: the reference is stored before any network call, and attempt stat
 Paths: `internal/dispatch` (tests only)
 Accepted when: crashes at the three points never cause an automatic duplicate send, and delayed, duplicated or missing callbacks leave the attempt in a correct state.
 
+## SB-5b Single send under overlap and restart
+Paths: `internal/dispatch`, `go.mod`, `go.sum`
+Accepted when: concurrent sends for one order, from one or several processes, reach the provider once; no attempt is lost when several workers share the attempts file; a pending attempt found after a restart becomes unknown with evidence; a delivered callback resolves an attempt whose receipt was lost.
+
 ## SB-6 Staff view
 Paths: `internal/staffview`
 Accepted when: an uncertain attempt appears with its order reference and last evidence, and no action resends it without a staff decision.
