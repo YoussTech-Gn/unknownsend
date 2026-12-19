@@ -157,7 +157,13 @@ func workflowStore(t *testing.T) *workflow.Store {
 			postgresURL = url
 			return
 		}
-		postgresURL, stopPostgres, postgresErr = startPostgres()
+		// stopPostgres keeps its no-op value when the start fails, so TestMain
+		// can always call it.
+		var stop func()
+		postgresURL, stop, postgresErr = startPostgres()
+		if postgresErr == nil {
+			stopPostgres = stop
+		}
 	})
 	if postgresErr != nil {
 		t.Fatalf("SABAR_DATABASE_URL is unset and a real Postgres could not be started: %v", postgresErr)
