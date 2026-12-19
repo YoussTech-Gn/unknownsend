@@ -45,3 +45,7 @@ Accepted when: the callback correlation is tested against the real provider path
 ## SB-9 Service wiring and provider client
 Paths: `cmd/sabar`, `internal/app`, `internal/provider`
 Accepted when: one process receives a webhook, creates a workflow, places the order through the inventory client and sends the reply through dispatch, tested end to end against a fake provider and a fake inventory server; configuration comes from environment variables; no secret is logged.
+
+## DOC-1 README reflects what exists
+Paths: `README.md`
+Accepted when: every command in it was run and works, every claim matches merged code, and open limits are listed.
