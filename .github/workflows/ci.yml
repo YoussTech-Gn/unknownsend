@@ -14,3 +14,43 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+  last-bag-scenario:
+    # SB-7 needs a daftar-sync server binary, built from the commit below. That
+    # repository is checked out with this workflow's own token, which can read it
+    # only when it is public, so the job runs only once this repository is public
+    # too. Until then GitHub shows it as skipped rather than passing.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sabar
+          POSTGRES_PASSWORD: sabar
+          POSTGRES_DB: sabar
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sabar"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: YoussTech-Gn/daftar-sync
+          ref: 56445ac0d2623686fe0d803b637d279f913dfb6d
+          path: daftar-sync
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daftar-sync
+      - run: cargo build --manifest-path daftar-sync/Cargo.toml -p server
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -race -count=1 -v -tags scenario ./test/scenario
+        env:
+          DAFTAR_SYNC_BIN: ${{ github.workspace }}/daftar-sync/target/debug/server
+          SABAR_DATABASE_URL: postgres://sabar:sabar@127.0.0.1:5432/sabar?sslmode=disable

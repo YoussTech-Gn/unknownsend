@@ -72,7 +72,15 @@ curl -sS http://127.0.0.1:18081/
 
 `GET /webhook` answered HTTP 405 and `method not allowed`. The unsigned POST answered HTTP 401 and `invalid signature`. `/` answered HTTP 404. `docker stop sabar-readme-pg` removes the container.
 
-The last-bag scenario is not part of `go test ./...`. It needs a daftar-sync server binary and the `scenario` build tag, as written in `test/scenario/doc.go`. That command was not run for this README.
+The last-bag scenario is not part of `go test ./...`. It needs a daftar-sync server binary, Postgres, `python3` and the `scenario` build tag, as written in `test/scenario/doc.go`:
+
+```
+DAFTAR_SYNC_BIN=/path/to/daftar-sync/target/debug/server \
+SABAR_DATABASE_URL=postgres://sabar:sabar@127.0.0.1:5432/sabar?sslmode=disable \
+go test -race -count=1 -tags scenario ./test/scenario
+```
+
+Run on 19 December 2026 against daftar-sync `56445ac` and Postgres 16, `TestLastBag` passed. The `last-bag-scenario` CI job runs the same command against that daftar-sync commit. It is skipped while this repository is private, because the workflow token cannot read the private daftar-sync repository.
 
 ## Open limits
 
@@ -84,7 +92,7 @@ The last-bag scenario is not part of `go test ./...`. It needs a daftar-sync ser
 - `internal/staffview` is not mounted by `cmd/sabar`.
 - Dispatch attempts are stored in a file, not in Postgres.
 - `docs/DESIGN.md` still lists an open owner decision: what the bot may say before stock is confirmed. The current reply text acknowledges the request and does not promise stock.
-- The last-bag scenario was not run for this README.
+- The last-bag scenario runs in CI only once the repositories are public. While they are private it runs only by hand.
 
 ## Verification
 

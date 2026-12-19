@@ -38,6 +38,10 @@ Accepted when: an uncertain attempt appears with its order reference and last ev
 Paths: `test/scenario`
 Accepted when: a buyer requests the last unit while a disconnected clerk takes payment for it; payment, reservation and fulfillment appear separately and the bot's reply follows the chosen policy.
 
+## SB-7b Run the last-bag scenario in CI
+Paths: `.github/workflows/ci.yml`, `README.md`
+Accepted when: a CI job builds the daftar-sync server at a pinned commit and runs `go test -tags scenario ./test/scenario` against Postgres, and the README says when that job is skipped.
+
 ## SB-8 Real provider check
 Paths: `docs/provider-check.md`
 Accepted when: the callback correlation is tested against the real provider path with the intended API version, and differences from the simulation are written down.
