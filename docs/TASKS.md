@@ -41,3 +41,7 @@ Accepted when: a buyer requests the last unit while a disconnected clerk takes p
 ## SB-8 Real provider check
 Paths: `docs/provider-check.md`
 Accepted when: the callback correlation is tested against the real provider path with the intended API version, and differences from the simulation are written down.
+
+## SB-9 Service wiring and provider client
+Paths: `cmd/sabar`, `internal/app`, `internal/provider`
+Accepted when: one process receives a webhook, creates a workflow, places the order through the inventory client and sends the reply through dispatch, tested end to end against a fake provider and a fake inventory server; configuration comes from environment variables; no secret is logged.
