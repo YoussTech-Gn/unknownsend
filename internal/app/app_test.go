@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/YoussTech-Gn/sabar/internal/dispatch"
-	"github.com/YoussTech-Gn/sabar/internal/workflow"
+	"github.com/YoussTech-Gn/unknownsend/internal/dispatch"
+	"github.com/YoussTech-Gn/unknownsend/internal/workflow"
 )
 
 const testSecret = "app-secret-value"
@@ -29,13 +29,13 @@ const testToken = "provider-token-value"
 
 func TestMain(m *testing.M) {
 	stop := func() {}
-	if os.Getenv("SABAR_DATABASE_URL") == "" {
+	if os.Getenv("UNKNOWNSEND_DATABASE_URL") == "" {
 		url, closer, err := startPostgres()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "postgres for app tests: %v\n", err)
 			os.Exit(1)
 		}
-		if err := os.Setenv("SABAR_DATABASE_URL", url); err != nil {
+		if err := os.Setenv("UNKNOWNSEND_DATABASE_URL", url); err != nil {
 			closer()
 			os.Exit(1)
 		}
@@ -47,13 +47,13 @@ func TestMain(m *testing.M) {
 }
 
 func startPostgres() (string, func(), error) {
-	name := fmt.Sprintf("sabar-app-%d", time.Now().UnixNano())
+	name := fmt.Sprintf("unknownsend-app-%d", time.Now().UnixNano())
 	run := exec.Command(
 		"docker", "run", "--detach", "--rm",
 		"--name", name,
-		"--env", "POSTGRES_USER=sabar",
-		"--env", "POSTGRES_PASSWORD=sabar",
-		"--env", "POSTGRES_DB=sabar",
+		"--env", "POSTGRES_USER=unknownsend",
+		"--env", "POSTGRES_PASSWORD=unknownsend",
+		"--env", "POSTGRES_DB=unknownsend",
 		"--publish", "127.0.0.1::5432",
 		"postgres:16",
 	)
@@ -73,7 +73,7 @@ func startPostgres() (string, func(), error) {
 	if i := strings.LastIndex(hostPort, "\n"); i >= 0 {
 		hostPort = strings.TrimSpace(hostPort[i+1:])
 	}
-	url := fmt.Sprintf("postgres://sabar:sabar@%s/sabar?sslmode=disable", hostPort)
+	url := fmt.Sprintf("postgres://unknownsend:unknownsend@%s/unknownsend?sslmode=disable", hostPort)
 	deadline := time.Now().Add(30 * time.Second)
 	var last error
 	for time.Now().Before(deadline) {
@@ -161,7 +161,7 @@ func TestWebhookPlacesOrderAndSendsReply(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	cfg := Config{
 		Listen:        "127.0.0.1:0",
-		DatabaseURL:   os.Getenv("SABAR_DATABASE_URL"),
+		DatabaseURL:   os.Getenv("UNKNOWNSEND_DATABASE_URL"),
 		AppSecret:     testSecret,
 		InventoryURL:  invServer.URL,
 		ProviderURL:   provServer.URL,
@@ -260,7 +260,7 @@ func TestRefusedOrderDoesNotSendRequestReceived(t *testing.T) {
 
 	cfg := Config{
 		Listen:        "127.0.0.1:0",
-		DatabaseURL:   os.Getenv("SABAR_DATABASE_URL"),
+		DatabaseURL:   os.Getenv("UNKNOWNSEND_DATABASE_URL"),
 		AppSecret:     testSecret,
 		InventoryURL:  invServer.URL,
 		ProviderURL:   provServer.URL,
@@ -311,12 +311,12 @@ func TestRefusedOrderDoesNotSendRequestReceived(t *testing.T) {
 }
 
 func TestConfigFromEnvRequiresSecretsWithoutPrintingThem(t *testing.T) {
-	t.Setenv("SABAR_DATABASE_URL", "postgres://example")
-	t.Setenv("SABAR_APP_SECRET", "")
-	t.Setenv("SABAR_INVENTORY_URL", "http://inventory")
-	t.Setenv("SABAR_PROVIDER_URL", "http://provider")
-	t.Setenv("SABAR_PROVIDER_TOKEN", "token")
-	t.Setenv("SABAR_PROVIDER_PHONE_ID", "phone")
+	t.Setenv("UNKNOWNSEND_DATABASE_URL", "postgres://example")
+	t.Setenv("UNKNOWNSEND_APP_SECRET", "")
+	t.Setenv("UNKNOWNSEND_INVENTORY_URL", "http://inventory")
+	t.Setenv("UNKNOWNSEND_PROVIDER_URL", "http://provider")
+	t.Setenv("UNKNOWNSEND_PROVIDER_TOKEN", "token")
+	t.Setenv("UNKNOWNSEND_PROVIDER_PHONE_ID", "phone")
 	_, err := ConfigFromEnv()
 	if err == nil {
 		t.Fatal("missing secret must fail")
@@ -327,13 +327,13 @@ func TestConfigFromEnvRequiresSecretsWithoutPrintingThem(t *testing.T) {
 }
 
 func TestServiceAnswersProviderVerificationWhenATokenIsSet(t *testing.T) {
-	t.Setenv("SABAR_APP_SECRET", testSecret)
-	t.Setenv("SABAR_VERIFY_TOKEN", "verify-token-value")
-	t.Setenv("SABAR_INVENTORY_URL", "http://127.0.0.1:9")
-	t.Setenv("SABAR_PROVIDER_URL", "http://127.0.0.1:9")
-	t.Setenv("SABAR_PROVIDER_TOKEN", testToken)
-	t.Setenv("SABAR_PROVIDER_PHONE_ID", "phone-1")
-	t.Setenv("SABAR_DISPATCH_PATH", filepath.Join(t.TempDir(), "attempts.json"))
+	t.Setenv("UNKNOWNSEND_APP_SECRET", testSecret)
+	t.Setenv("UNKNOWNSEND_VERIFY_TOKEN", "verify-token-value")
+	t.Setenv("UNKNOWNSEND_INVENTORY_URL", "http://127.0.0.1:9")
+	t.Setenv("UNKNOWNSEND_PROVIDER_URL", "http://127.0.0.1:9")
+	t.Setenv("UNKNOWNSEND_PROVIDER_TOKEN", testToken)
+	t.Setenv("UNKNOWNSEND_PROVIDER_PHONE_ID", "phone-1")
+	t.Setenv("UNKNOWNSEND_DISPATCH_PATH", filepath.Join(t.TempDir(), "attempts.json"))
 	cfg, err := ConfigFromEnv()
 	if err != nil {
 		t.Fatal(err)

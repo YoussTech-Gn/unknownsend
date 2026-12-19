@@ -10,19 +10,19 @@ import (
 	"time"
 )
 
-// TestMain uses SABAR_DATABASE_URL when it is set. Otherwise it starts a
+// TestMain uses UNKNOWNSEND_DATABASE_URL when it is set. Otherwise it starts a
 // throwaway Postgres so go test still runs against a real database.
 func TestMain(m *testing.M) {
 	stop := func() {}
-	if os.Getenv("SABAR_DATABASE_URL") == "" {
+	if os.Getenv("UNKNOWNSEND_DATABASE_URL") == "" {
 		url, closer, err := startEphemeralPostgres()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "SABAR_DATABASE_URL is unset and a real Postgres could not be started: %v\n", err)
+			fmt.Fprintf(os.Stderr, "UNKNOWNSEND_DATABASE_URL is unset and a real Postgres could not be started: %v\n", err)
 			os.Exit(1)
 		}
-		if err := os.Setenv("SABAR_DATABASE_URL", url); err != nil {
+		if err := os.Setenv("UNKNOWNSEND_DATABASE_URL", url); err != nil {
 			closer()
-			fmt.Fprintf(os.Stderr, "set SABAR_DATABASE_URL: %v\n", err)
+			fmt.Fprintf(os.Stderr, "set UNKNOWNSEND_DATABASE_URL: %v\n", err)
 			os.Exit(1)
 		}
 		stop = closer
@@ -33,13 +33,13 @@ func TestMain(m *testing.M) {
 }
 
 func startEphemeralPostgres() (string, func(), error) {
-	name := fmt.Sprintf("sabar-workflow-%d", time.Now().UnixNano())
+	name := fmt.Sprintf("unknownsend-workflow-%d", time.Now().UnixNano())
 	run := exec.Command(
 		"docker", "run", "--detach", "--rm",
 		"--name", name,
-		"--env", "POSTGRES_USER=sabar",
-		"--env", "POSTGRES_PASSWORD=sabar",
-		"--env", "POSTGRES_DB=sabar",
+		"--env", "POSTGRES_USER=unknownsend",
+		"--env", "POSTGRES_PASSWORD=unknownsend",
+		"--env", "POSTGRES_DB=unknownsend",
 		"--publish", "127.0.0.1::5432",
 		"postgres:16",
 	)
@@ -68,7 +68,7 @@ func startEphemeralPostgres() (string, func(), error) {
 	if i := strings.LastIndex(hostPort, "\n"); i >= 0 {
 		hostPort = strings.TrimSpace(hostPort[i+1:])
 	}
-	url := fmt.Sprintf("postgres://sabar:sabar@%s/sabar?sslmode=disable", hostPort)
+	url := fmt.Sprintf("postgres://unknownsend:unknownsend@%s/unknownsend?sslmode=disable", hostPort)
 
 	deadline := time.Now().Add(30 * time.Second)
 	var last error

@@ -11,7 +11,7 @@ import (
 	"os"
 	"sort"
 
-	"github.com/YoussTech-Gn/sabar/internal/dispatch"
+	"github.com/YoussTech-Gn/unknownsend/internal/dispatch"
 )
 
 //go:embed page.tmpl

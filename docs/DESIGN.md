@@ -17,7 +17,7 @@ The provider's `biz_opaque_callback_data` field may carry the local dispatch ref
 
 ## Dependency
 
-The inventory client is generated from the daftar-sync contract (DS-8). Until it exists, work against a copy of the contract file kept under `internal/inventory/testdata`.
+The inventory client is generated from the SaleFacts contract (DS-8). Until it exists, work against a copy of the contract file kept under `internal/inventory/testdata`.
 
 ## Open decision (owner)
 

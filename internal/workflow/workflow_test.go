@@ -14,9 +14,9 @@ func uniqueID(prefix string) string {
 
 func openStore(t *testing.T) *Store {
 	t.Helper()
-	url := os.Getenv("SABAR_DATABASE_URL")
+	url := os.Getenv("UNKNOWNSEND_DATABASE_URL")
 	if url == "" {
-		t.Fatal("SABAR_DATABASE_URL must name a real Postgres database")
+		t.Fatal("UNKNOWNSEND_DATABASE_URL must name a real Postgres database")
 	}
 	store, err := Open(context.Background(), url)
 	if err != nil {
@@ -33,7 +33,7 @@ func openStore(t *testing.T) *Store {
 func TestTransitionIsPersistedAndSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
 	id := uniqueID("wamid.restart")
-	url := os.Getenv("SABAR_DATABASE_URL")
+	url := os.Getenv("UNKNOWNSEND_DATABASE_URL")
 
 	store := openStore(t)
 	if err := store.Start(ctx, id); err != nil {

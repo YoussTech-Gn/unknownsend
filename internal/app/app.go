@@ -13,11 +13,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/YoussTech-Gn/sabar/internal/dispatch"
-	"github.com/YoussTech-Gn/sabar/internal/inventory"
-	"github.com/YoussTech-Gn/sabar/internal/provider"
-	"github.com/YoussTech-Gn/sabar/internal/webhook"
-	"github.com/YoussTech-Gn/sabar/internal/workflow"
+	"github.com/YoussTech-Gn/unknownsend/internal/dispatch"
+	"github.com/YoussTech-Gn/unknownsend/internal/inventory"
+	"github.com/YoussTech-Gn/unknownsend/internal/provider"
+	"github.com/YoussTech-Gn/unknownsend/internal/webhook"
+	"github.com/YoussTech-Gn/unknownsend/internal/workflow"
 )
 
 type bodyKey struct{}
@@ -180,7 +180,7 @@ func parseInbound(body []byte, messageID string) (inboundMessage, error) {
 }
 
 // parseOrder reads "order <item> <quantity>". Item is the integer id in the
-// daftar-sync contract.
+// SaleFacts contract.
 func parseOrder(text string) (int64, int, error) {
 	fields := strings.Fields(text)
 	if len(fields) != 3 || fields[0] != "order" {

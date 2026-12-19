@@ -108,7 +108,7 @@ func TestTwoStoresSendingOneOrderSendOnce(t *testing.T) {
 }
 
 // helperEnv makes the test binary act as a separate worker process.
-const helperEnv = "SABAR_DISPATCH_HELPER"
+const helperEnv = "UNKNOWNSEND_DISPATCH_HELPER"
 
 // TestHelperWorker is not a test on its own: other tests start the test binary
 // again with helperEnv set, so that several real processes share one file.

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/YoussTech-Gn/sabar/internal/dispatch"
+	"github.com/YoussTech-Gn/unknownsend/internal/dispatch"
 )
 
 type countingSender struct {

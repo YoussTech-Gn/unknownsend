@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/YoussTech-Gn/sabar/internal/app"
+	"github.com/YoussTech-Gn/unknownsend/internal/app"
 )
 
 const (
@@ -32,7 +32,7 @@ const (
 	clerkPrice = 5000
 )
 
-// ledgerSchema is the table the daftar-sync server reads, copied from its outbox
+// ledgerSchema is the table the SaleFacts server reads, copied from its outbox
 // crate. If that schema changes, this test fails when the server reads the file,
 // which is the signal to update the copy.
 const ledgerSchema = `
@@ -50,15 +50,15 @@ CREATE TABLE IF NOT EXISTS ledger (
 `
 
 // TestLastBag follows one unit of stock through two sales. The buyer asks over
-// WhatsApp through sabar while a clerk's device, disconnected, has already taken
+// WhatsApp through UnknownSend while a clerk's device, disconnected, has already taken
 // payment for the same unit. Under the default policy (docs/decisions.md in
-// daftar-sync) the bot says only that the request was received, the three facts
+// SaleFacts) the bot says only that the request was received, the three facts
 // stay separate, and staff see both orders flagged at risk once the clerk syncs.
 func TestLastBag(t *testing.T) {
-	binary := daftarSyncBinary(t)
-	databaseURL := os.Getenv("SABAR_DATABASE_URL")
+	binary := saleFactsBinary(t)
+	databaseURL := os.Getenv("UNKNOWNSEND_DATABASE_URL")
 	if databaseURL == "" {
-		t.Fatal("SABAR_DATABASE_URL is not set. The scenario runs the real service, which keeps workflow state in Postgres. " +
+		t.Fatal("UNKNOWNSEND_DATABASE_URL is not set. The scenario runs the real service, which keeps workflow state in Postgres. " +
 			"Set it to the URL of a Postgres database the test may write to.")
 	}
 
@@ -66,7 +66,7 @@ func TestLastBag(t *testing.T) {
 	// Device 1 received one bag. Nothing else is recorded yet.
 	writeLedger(t, ledger, ledgerSchema+
 		`INSERT INTO ledger (device, sequence, kind, item, quantity) VALUES (1, 1, 'stock_received', 7, 1);`)
-	inventoryURL := startDaftarSync(t, binary, ledger)
+	inventoryURL := startSaleFacts(t, binary, ledger)
 
 	provider := &providerFake{}
 	providerServer := httptest.NewServer(provider)
@@ -188,19 +188,19 @@ func stateOf(t *testing.T, order map[string]any, name string) string {
 	return state
 }
 
-func daftarSyncBinary(t *testing.T) string {
+func saleFactsBinary(t *testing.T) string {
 	t.Helper()
-	path := os.Getenv("DAFTAR_SYNC_BIN")
+	path := os.Getenv("SALEFACTS_BIN")
 	if path == "" {
-		t.Fatal("DAFTAR_SYNC_BIN is not set. Point it at a built daftar-sync server binary, " +
-			"for example DAFTAR_SYNC_BIN=/path/to/daftar-sync/target/debug/server")
+		t.Fatal("SALEFACTS_BIN is not set. Point it at a built SaleFacts server binary, " +
+			"for example SALEFACTS_BIN=/path/to/salefacts/target/debug/server")
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		t.Fatalf("DAFTAR_SYNC_BIN=%q cannot be used: %v", path, err)
+		t.Fatalf("SALEFACTS_BIN=%q cannot be used: %v", path, err)
 	}
 	if info.IsDir() || info.Mode()&0o111 == 0 {
-		t.Fatalf("DAFTAR_SYNC_BIN=%q is not an executable file", path)
+		t.Fatalf("SALEFACTS_BIN=%q is not an executable file", path)
 	}
 	return path
 }
@@ -221,9 +221,9 @@ func writeLedger(t *testing.T, path, statements string) {
 	}
 }
 
-// startDaftarSync runs the server on a free local port as device 0 and returns
+// startSaleFacts runs the server on a free local port as device 0 and returns
 // its base URL. The process is killed when the test ends.
-func startDaftarSync(t *testing.T, binary, ledger string) string {
+func startSaleFacts(t *testing.T, binary, ledger string) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -257,7 +257,7 @@ func startDaftarSync(t *testing.T, binary, ledger string) string {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("the daftar-sync server did not answer within 15s. Its output:\n%s", output.String())
+	t.Fatalf("the SaleFacts server did not answer within 15s. Its output:\n%s", output.String())
 	return ""
 }
 

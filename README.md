@@ -1,15 +1,15 @@
-# sabar
+# UnknownSend
 
 **A WhatsApp order bot that stays honest when things break. One message makes one order, and a reply that may already have gone out is never sent again on a guess.**
 
 ## Why it exists
 
-Shops that take orders over WhatsApp run into the same failures: the provider repeats a message, a server restarts in the middle of a reply, a network call times out. Most bots then create a second order or send the customer a second message, or silently drop the problem. sabar is built so that each of those moments has one safe outcome, and anything it cannot be sure about goes to a person.
+Shops that take orders over WhatsApp run into the same failures: the provider repeats a message, a server restarts in the middle of a reply, a network call times out. Most bots then create a second order or send the customer a second message, or silently drop the problem. UnknownSend is built so that each of those moments has one safe outcome, and anything it cannot be sure about goes to a person.
 
 ## What it does
 
 - **Checks every incoming message.** It verifies the provider's signature and ignores a message id it has already seen.
-- **Places the order once.** A customer writes `order <item> <quantity>`. sabar asks the shop's stock service ([daftar-sync](https://github.com/YoussTech-Gn/daftar-sync)) with a key that makes a retry harmless.
+- **Places the order once.** A customer writes `order <item> <quantity>`. UnknownSend asks the shop's stock service ([SaleFacts](https://github.com/YoussTech-Gn/salefacts)) with a key that makes a retry harmless.
 - **Promises nothing it cannot keep.** The reply says `Request received. Awaiting confirmation.` It never says the item is reserved.
 - **Writes before it sends.** Each outgoing reply gets a saved reference before any network call. After a crash, a reply whose fate is unknown is marked *unknown* for staff, not sent again.
 
@@ -24,24 +24,24 @@ go vet ./...
 go test -race ./...
 ```
 
-Tests that need Postgres start a throwaway one in Docker when `SABAR_DATABASE_URL` is not set.
+Tests that need Postgres start a throwaway one in Docker when `UNKNOWNSEND_DATABASE_URL` is not set.
 
 Start the service locally, with placeholder addresses and no call to WhatsApp:
 
 ```sh
-docker run -d --rm --name sabar-pg -p 5432:5432 \
-  -e POSTGRES_USER=sabar -e POSTGRES_PASSWORD=sabar -e POSTGRES_DB=sabar postgres:16
+docker run -d --rm --name unknownsend-pg -p 5432:5432 \
+  -e POSTGRES_USER=unknownsend -e POSTGRES_PASSWORD=unknownsend -e POSTGRES_DB=unknownsend postgres:16
 
-SABAR_LISTEN=127.0.0.1:18081 \
-SABAR_DATABASE_URL='postgres://sabar:sabar@127.0.0.1:5432/sabar?sslmode=disable' \
-SABAR_APP_SECRET=local-secret \
-SABAR_VERIFY_TOKEN=local-verify \
-SABAR_INVENTORY_URL=http://127.0.0.1:9 \
-SABAR_PROVIDER_URL=http://127.0.0.1:9 \
-SABAR_PROVIDER_TOKEN=local-token \
-SABAR_PROVIDER_PHONE_ID=local-phone \
-SABAR_DISPATCH_PATH=/tmp/sabar-attempts.json \
-go run ./cmd/sabar
+UNKNOWNSEND_LISTEN=127.0.0.1:18081 \
+UNKNOWNSEND_DATABASE_URL='postgres://unknownsend:unknownsend@127.0.0.1:5432/unknownsend?sslmode=disable' \
+UNKNOWNSEND_APP_SECRET=local-secret \
+UNKNOWNSEND_VERIFY_TOKEN=local-verify \
+UNKNOWNSEND_INVENTORY_URL=http://127.0.0.1:9 \
+UNKNOWNSEND_PROVIDER_URL=http://127.0.0.1:9 \
+UNKNOWNSEND_PROVIDER_TOKEN=local-token \
+UNKNOWNSEND_PROVIDER_PHONE_ID=local-phone \
+UNKNOWNSEND_DISPATCH_PATH=/tmp/unknownsend-attempts.json \
+go run ./cmd/unknownsend
 ```
 
 In another terminal:
@@ -51,17 +51,17 @@ curl 'http://127.0.0.1:18081/webhook?hub.mode=subscribe&hub.verify_token=local-v
 curl -X POST http://127.0.0.1:18081/webhook -d '{}'
 ```
 
-The first answers `12345`, the way WhatsApp expects when you register a webhook. The second answers `invalid signature`, because the message is not signed. Stop Postgres with `docker stop sabar-pg`.
+The first answers `12345`, the way WhatsApp expects when you register a webhook. The second answers `invalid signature`, because the message is not signed. Stop Postgres with `docker stop unknownsend-pg`.
 
 | Variable | Meaning |
 | --- | --- |
-| `SABAR_DATABASE_URL` | Postgres for order workflows (required) |
-| `SABAR_APP_SECRET` | secret used to check message signatures (required) |
-| `SABAR_INVENTORY_URL` | address of the daftar-sync server (required) |
-| `SABAR_PROVIDER_URL`, `SABAR_PROVIDER_TOKEN`, `SABAR_PROVIDER_PHONE_ID` | where and how replies are sent (required) |
-| `SABAR_VERIFY_TOKEN` | token for the provider's webhook check; without it `GET /webhook` is refused |
-| `SABAR_LISTEN` | listen address, default `127.0.0.1:8080` |
-| `SABAR_DISPATCH_PATH` | file for outgoing attempts, default `attempts.json` |
+| `UNKNOWNSEND_DATABASE_URL` | Postgres for order workflows (required) |
+| `UNKNOWNSEND_APP_SECRET` | secret used to check message signatures (required) |
+| `UNKNOWNSEND_INVENTORY_URL` | address of the SaleFacts server (required) |
+| `UNKNOWNSEND_PROVIDER_URL`, `UNKNOWNSEND_PROVIDER_TOKEN`, `UNKNOWNSEND_PROVIDER_PHONE_ID` | where and how replies are sent (required) |
+| `UNKNOWNSEND_VERIFY_TOKEN` | token for the provider's webhook check; without it `GET /webhook` is refused |
+| `UNKNOWNSEND_LISTEN` | listen address, default `127.0.0.1:8080` |
+| `UNKNOWNSEND_DISPATCH_PATH` | file for outgoing attempts, default `attempts.json` |
 
 If a required variable is missing, the process logs `configuration is incomplete` and exits 1.
 
@@ -72,7 +72,7 @@ Early. The core paths work and are tested. It has never talked to the real Whats
 **Works today**
 
 - Signed webhook, duplicate message filter, and the provider's webhook check.
-- Order workflows stored in Postgres, and orders placed through the daftar-sync stock API.
+- Order workflows stored in Postgres, and orders placed through the SaleFacts stock API.
 - Outgoing replies tracked through `pending`, `accepted`, `delivered`, `failed` and `unknown`, with crash tests at each step.
 - An end-to-end "last bag" test: a WhatsApp buyer and an offline shop clerk pay for the same last item, and both orders end up flagged for staff.
 
@@ -92,23 +92,23 @@ CI runs `gofmt`, `go vet` and `go test -race` on every change, with tests for:
 - status callbacks that arrive late, twice, or never;
 - signature checks, repeated messages, and the webhook check.
 
-The "last bag" test runs against a real daftar-sync server and needs the `scenario` build tag, Postgres and `python3`:
+The "last bag" test runs against a real SaleFacts server and needs the `scenario` build tag, Postgres and `python3`:
 
 ```sh
-DAFTAR_SYNC_BIN=/path/to/daftar-sync/target/debug/server \
-SABAR_DATABASE_URL='postgres://sabar:sabar@127.0.0.1:5432/sabar?sslmode=disable' \
+SALEFACTS_BIN=/path/to/salefacts/target/debug/server \
+UNKNOWNSEND_DATABASE_URL='postgres://unknownsend:unknownsend@127.0.0.1:5432/unknownsend?sslmode=disable' \
 go test -race -count=1 -tags scenario ./test/scenario
 ```
 
-CI runs it against a pinned daftar-sync commit once both repositories are public. While they are private, run it by hand.
+CI runs it against a pinned SaleFacts commit once both repositories are public. While they are private, run it by hand.
 
 ## Project layout
 
 ```text
-cmd/sabar            the service: reads settings, serves POST and GET /webhook
+cmd/unknownsend      the service: reads settings, serves POST and GET /webhook
 internal/webhook     signature check, provider check, duplicate filter
 internal/workflow    order workflow state in Postgres
-internal/inventory   client for the daftar-sync stock API
+internal/inventory   client for the SaleFacts stock API
 internal/provider    sends a text reply to the provider
 internal/dispatch    outgoing attempts and their status
 internal/staffview   staff page for unknown replies (not served yet)

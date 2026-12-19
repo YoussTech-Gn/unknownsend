@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/YoussTech-Gn/sabar/internal/workflow"
+	"github.com/YoussTech-Gn/unknownsend/internal/workflow"
 )
 
 // crash is the panic value that stands for the process dying. Send holds no
@@ -147,13 +147,13 @@ func TestMain(m *testing.M) {
 }
 
 // workflowStore opens the real Postgres-backed workflow store, using
-// SABAR_DATABASE_URL when set and a throwaway container otherwise. It fails the
+// UNKNOWNSEND_DATABASE_URL when set and a throwaway container otherwise. It fails the
 // test when neither is possible; a stand-in would hide exactly the failure
 // these tests exist to find.
 func workflowStore(t *testing.T) *workflow.Store {
 	t.Helper()
 	postgresOnce.Do(func() {
-		if url := os.Getenv("SABAR_DATABASE_URL"); url != "" {
+		if url := os.Getenv("UNKNOWNSEND_DATABASE_URL"); url != "" {
 			postgresURL = url
 			return
 		}
@@ -166,7 +166,7 @@ func workflowStore(t *testing.T) *workflow.Store {
 		}
 	})
 	if postgresErr != nil {
-		t.Fatalf("SABAR_DATABASE_URL is unset and a real Postgres could not be started: %v", postgresErr)
+		t.Fatalf("UNKNOWNSEND_DATABASE_URL is unset and a real Postgres could not be started: %v", postgresErr)
 	}
 	store, err := workflow.Open(context.Background(), postgresURL)
 	if err != nil {
@@ -181,10 +181,10 @@ func workflowStore(t *testing.T) *workflow.Store {
 }
 
 func startPostgres() (string, func(), error) {
-	name := fmt.Sprintf("sabar-dispatch-%d", time.Now().UnixNano())
+	name := fmt.Sprintf("unknownsend-dispatch-%d", time.Now().UnixNano())
 	out, err := exec.Command(
 		"docker", "run", "--detach", "--rm", "--name", name,
-		"--env", "POSTGRES_USER=sabar", "--env", "POSTGRES_PASSWORD=sabar", "--env", "POSTGRES_DB=sabar",
+		"--env", "POSTGRES_USER=unknownsend", "--env", "POSTGRES_PASSWORD=unknownsend", "--env", "POSTGRES_DB=unknownsend",
 		"--publish", "127.0.0.1::5432", "postgres:16",
 	).CombinedOutput()
 	if err != nil {
@@ -208,7 +208,7 @@ func startPostgres() (string, func(), error) {
 		stop()
 		return "", nil, fmt.Errorf("docker port %s returned no mapping", name)
 	}
-	url := fmt.Sprintf("postgres://sabar:sabar@%s/sabar?sslmode=disable", hostPort)
+	url := fmt.Sprintf("postgres://unknownsend:unknownsend@%s/unknownsend?sslmode=disable", hostPort)
 
 	deadline := time.Now().Add(30 * time.Second)
 	var last error

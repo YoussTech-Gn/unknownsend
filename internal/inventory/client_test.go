@@ -14,10 +14,10 @@ import (
 	"testing"
 )
 
-const contractSHA256 = "85e671a3fdd8e465ac335c5dda866ccc32b40d3376ae20a556e36d647ba5324c"
+const contractSHA256 = "5c4fb2b8d798fb4f817f285657cccf6743be484f58b6225521fa86e22b51957c"
 const contractCommit = "48a29c4232948802a72d319ee31acc4f7b36282d"
 
-// contractServer is a test server built from the copied daftar-sync contract.
+// contractServer is a test server built from the copied SaleFacts contract.
 type contractServer struct {
 	mu      sync.Mutex
 	known   map[int64]int64
@@ -105,7 +105,7 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-func TestContractCopyIsTheNamedDaftarSyncCommit(t *testing.T) {
+func TestContractCopyIsTheNamedSaleFactsCommit(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("testdata", "openapi.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -118,8 +118,11 @@ func TestContractCopyIsTheNamedDaftarSyncCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(string(source), contractSHA256) {
+		t.Fatalf("SOURCE does not name sha256 %s", contractSHA256)
+	}
 	if !strings.Contains(string(source), contractCommit) {
-		t.Fatalf("SOURCE does not name commit %s", contractCommit)
+		t.Fatalf("SOURCE does not name the previous commit %s", contractCommit)
 	}
 	text := string(body)
 	for _, want := range []string{"Operation-Key", "received", "refused", "/items/{item}/availability", "/orders"} {

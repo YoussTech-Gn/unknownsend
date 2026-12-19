@@ -8,7 +8,7 @@ Each section separates three kinds of statement: verified by running, read in do
 
 ## Intended API version and message type
 
-**Read in this repository.** `docs/DESIGN.md` asks for verification "with the intended API version and message type" and does not name either. No file in this repository names a Graph API version. `internal/provider` posts to `{SABAR_PROVIDER_URL}/{phone-number-id}/messages` and sends `"type": "text"`. The message type this service actually sends is therefore text. The API version is whatever the configured base URL contains. That URL is not fixed in the repository.
+**Read in this repository.** `docs/DESIGN.md` asks for verification "with the intended API version and message type" and does not name either. No file in this repository names a Graph API version. `internal/provider` posts to `{UNKNOWNSEND_PROVIDER_URL}/{phone-number-id}/messages` and sends `"type": "text"`. The message type this service actually sends is therefore text. The API version is whatever the configured base URL contains. That URL is not fixed in the repository.
 
 **Read in documentation, accessed 19 December 2026.**
 
@@ -39,7 +39,7 @@ The Graph API webhooks guide describes the same `X-Hub-Signature-256` header and
 
 **Conflict.** The WhatsApp page specifies HMAC-SHA256. The Graph API guide says "SHA256 signature" without naming HMAC. The WhatsApp page is trusted because this service is a WhatsApp webhook endpoint, and HMAC-SHA256 is the algorithm named on that page. The Graph API wording is recorded and is not treated as a different algorithm without a real-provider capture, which was not made.
 
-**Read in this repository.** `internal/webhook/signature.go` reads `X-Hub-Signature-256`, requires the prefix `sha256=`, hex-decodes the rest, computes HMAC-SHA256 of the raw body with the app secret, and compares in constant time. A missing or malformed header is rejected. `internal/webhook/handler.go` accepts only POST; any other method, including GET, receives HTTP 405. There is no verify-token handling and no TLS listener in `cmd/sabar` (`http.ListenAndServe`). Signature checks in the repository tests use a locally computed HMAC, not a header from Meta.
+**Read in this repository.** `internal/webhook/signature.go` reads `X-Hub-Signature-256`, requires the prefix `sha256=`, hex-decodes the rest, computes HMAC-SHA256 of the raw body with the app secret, and compares in constant time. A missing or malformed header is rejected. `internal/webhook/handler.go` accepts only POST; any other method, including GET, receives HTTP 405. There is no verify-token handling and no TLS listener in `cmd/unknownsend` (`http.ListenAndServe`). Signature checks in the repository tests use a locally computed HMAC, not a header from Meta.
 
 **Not tested against the real provider.** Whether Meta's live POST headers match this verification has not been observed.
 
@@ -55,7 +55,7 @@ A successful send response means the API accepted the request, not that the mess
 
 **Conflict.** The incoming-webhook payload schema lists status values `sent`, `delivered`, `read` and `failed`, marks `recipient_id` as required, and does not list `biz_opaque_callback_data` or `played`. Source: https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/webhooks/whatsapp-incoming-webhook-payload accessed 19 December 2026. The status messages reference, accessed the same day, lists `played`, documents `biz_opaque_callback_data`, and says `recipient_id` is omitted when the message was sent to a BSUID and the phone number is unavailable. The status messages reference is trusted for status-callback fields because it is the dedicated status page and is more specific. The schema page is recorded as a second official source that does not mention `biz_opaque_callback_data`.
 
-**Read in this repository.** `internal/webhook` parses only `entry[].changes[].value.messages[].id`. A payload that contains `statuses` and no `messages` yields no message ids. After a valid signature the handler then returns HTTP 200 and starts no workflow. `internal/app` serves only `POST /webhook` and does not read status callbacks. `internal/dispatch.Resolve` and `internal/dispatch.Transition` can move an attempt when given the local dispatch reference, but nothing in `cmd/sabar` or `internal/app` calls them. Dispatch tests apply callbacks by calling those methods with the local reference; they do not parse a provider webhook body.
+**Read in this repository.** `internal/webhook` parses only `entry[].changes[].value.messages[].id`. A payload that contains `statuses` and no `messages` yields no message ids. After a valid signature the handler then returns HTTP 200 and starts no workflow. `internal/app` serves only `POST /webhook` and does not read status callbacks. `internal/dispatch.Resolve` and `internal/dispatch.Transition` can move an attempt when given the local dispatch reference, but nothing in `cmd/unknownsend` or `internal/app` calls them. Dispatch tests apply callbacks by calling those methods with the local reference; they do not parse a provider webhook body.
 
 **Not tested against the real provider.** No live status webhook was received.
 
@@ -78,9 +78,9 @@ A successful send response means the API accepted the request, not that the mess
 
 Each item is a difference observed by reading the code and the documentation. None of these differences was confirmed or refuted by a live provider call.
 
-1. **GET verification.** Documentation requires a GET handler that checks `hub.verify_token` and returns `hub.challenge`. When this check was written, `internal/webhook` rejected GET with HTTP 405. Since SB-10, with `SABAR_VERIFY_TOKEN` set, a GET with `hub.mode=subscribe` and the matching token is answered with HTTP 200 and the challenge, and any other GET with HTTP 403 or 400; without the variable GET is still refused with HTTP 405. Covered by repository tests only. Not tested against the real provider.
+1. **GET verification.** Documentation requires a GET handler that checks `hub.verify_token` and returns `hub.challenge`. When this check was written, `internal/webhook` rejected GET with HTTP 405. Since SB-10, with `UNKNOWNSEND_VERIFY_TOKEN` set, a GET with `hub.mode=subscribe` and the matching token is answered with HTTP 200 and the challenge, and any other GET with HTTP 403 or 400; without the variable GET is still refused with HTTP 405. Covered by repository tests only. Not tested against the real provider.
 
-2. **HTTPS.** Documentation requires a valid TLS certificate on the webhook endpoint. `cmd/sabar` listens with `http.ListenAndServe`. Not tested against the real provider.
+2. **HTTPS.** Documentation requires a valid TLS certificate on the webhook endpoint. `cmd/unknownsend` listens with `http.ListenAndServe`. Not tested against the real provider.
 
 3. **Status callbacks are not applied.** Documentation delivers outbound status in `statuses[]`. The process returns HTTP 200 for a signed status-only payload and does not call `dispatch.Resolve` or `dispatch.Transition`. Simulation tests apply a callback by calling dispatch with the local reference. Not tested against the real provider.
 
@@ -88,7 +88,7 @@ Each item is a difference observed by reading the code and the documentation. No
 
 5. **Send body.** The Message API schema marks `recipient_type` as required. The service-message page shows `recipient_type` in the common syntax. `SendText` omits `recipient_type`. Whether the live API accepts that omission could not be verified from a successful live send, because no send was made. The text-message page example includes `recipient_type`.
 
-6. **Send path.** Documentation places the version in the path: `POST /{Version}/{Phone-Number-ID}/messages` under `https://graph.facebook.com`. The client posts to `{base}/{phoneID}/messages`. The version is present only if `SABAR_PROVIDER_URL` includes it. The repository does not require that.
+6. **Send path.** Documentation places the version in the path: `POST /{Version}/{Phone-Number-ID}/messages` under `https://graph.facebook.com`. The client posts to `{base}/{phoneID}/messages`. The version is present only if `UNKNOWNSEND_PROVIDER_URL` includes it. The repository does not require that.
 
 7. **Inbound sender identity.** The text-message webhook reference says `from` is omitted when the user has a username and the phone number is unavailable, and that `from_user_id` should be used. `internal/app.parseInbound` requires `from` and does not read `from_user_id`. The incoming-webhook payload schema marks `from` as required. Those two official pages disagree. The text-message webhook reference is trusted for inbound text fields because it is the dedicated page and includes a username example. The schema page is recorded. Not tested against the real provider.
 

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/YoussTech-Gn/sabar/internal/dispatch"
+	"github.com/YoussTech-Gn/unknownsend/internal/dispatch"
 )
 
 // outbound is the recipient and text for one dispatch order.
