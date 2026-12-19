@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: YoussTech-Gn/salefacts
-          ref: 56445ac0d2623686fe0d803b637d279f913dfb6d
+          ref: 36eca2ced1f7cf86d08b5c0886717c5efa2f9f95
           path: salefacts
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
