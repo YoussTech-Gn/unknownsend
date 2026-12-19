@@ -1,0 +1,185 @@
+// Package app wires the webhook, workflow store, inventory client and dispatch
+// into one process.
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/YoussTech-Gn/sabar/internal/dispatch"
+	"github.com/YoussTech-Gn/sabar/internal/inventory"
+	"github.com/YoussTech-Gn/sabar/internal/provider"
+	"github.com/YoussTech-Gn/sabar/internal/webhook"
+	"github.com/YoussTech-Gn/sabar/internal/workflow"
+)
+
+type bodyKey struct{}
+
+// App is one running service.
+type App struct {
+	cfg       Config
+	workflows *workflow.Store
+	inventory *inventory.Client
+	dispatch  *dispatch.Store
+	sender    *provider.Sender
+	hook      *webhook.Handler
+	log       *slog.Logger
+}
+
+// Open connects the stores and builds the HTTP handler.
+func Open(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	workflows, err := workflow.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	inv, err := inventory.New(cfg.InventoryURL, nil)
+	if err != nil {
+		_ = workflows.Close()
+		return nil, err
+	}
+	client, err := provider.New(cfg.ProviderURL, cfg.ProviderToken, cfg.ProviderPhone, nil)
+	if err != nil {
+		_ = workflows.Close()
+		return nil, err
+	}
+	attempts, err := dispatch.Open(cfg.DispatchPath)
+	if err != nil {
+		_ = workflows.Close()
+		return nil, err
+	}
+	app := &App{
+		cfg:       cfg,
+		workflows: workflows,
+		inventory: inv,
+		dispatch:  attempts,
+		sender:    provider.NewSender(client),
+		log:       log,
+	}
+	hook, err := webhook.New(cfg.AppSecret, app, log)
+	if err != nil {
+		_ = workflows.Close()
+		return nil, err
+	}
+	app.hook = hook
+	return app, nil
+}
+
+// Close releases the workflow database.
+func (a *App) Close() error {
+	return a.workflows.Close()
+}
+
+// Handler serves POST /webhook.
+func (a *App) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/webhook", http.HandlerFunc(a.serveWebhook))
+	return mux
+}
+
+func (a *App) serveWebhook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r = r.WithContext(context.WithValue(r.Context(), bodyKey{}, body))
+	a.hook.ServeHTTP(w, r)
+}
+
+// Start runs one inbound message: persist the workflow, place the order, send the reply.
+func (a *App) Start(ctx context.Context, messageID string) error {
+	body, _ := ctx.Value(bodyKey{}).([]byte)
+	inbound, err := parseInbound(body, messageID)
+	if err != nil {
+		return err
+	}
+	if err := a.workflows.Start(ctx, messageID); err != nil {
+		return err
+	}
+	if err := a.workflows.Transition(ctx, messageID, workflow.InProgress); err != nil {
+		return err
+	}
+	result, err := a.inventory.Reserve(ctx, messageID, inbound.item, inbound.quantity)
+	if err != nil {
+		return err
+	}
+	order := messageID
+	a.sender.Prepare(order, inbound.from, Reply)
+	if _, err := a.dispatch.Send(order, a.sender); err != nil {
+		return err
+	}
+	if err := a.workflows.Transition(ctx, messageID, workflow.Done); err != nil {
+		return err
+	}
+	a.log.Info("order handled", "message_id", messageID, "outcome", string(result.Outcome))
+	return nil
+}
+
+type inboundMessage struct {
+	from     string
+	item     string
+	quantity int
+}
+
+func parseInbound(body []byte, messageID string) (inboundMessage, error) {
+	var parsed struct {
+		Entry []struct {
+			Changes []struct {
+				Value struct {
+					Messages []struct {
+						ID   string `json:"id"`
+						From string `json:"from"`
+						Text struct {
+							Body string `json:"body"`
+						} `json:"text"`
+					} `json:"messages"`
+				} `json:"value"`
+			} `json:"changes"`
+		} `json:"entry"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return inboundMessage{}, err
+	}
+	for _, entry := range parsed.Entry {
+		for _, change := range entry.Changes {
+			for _, message := range change.Value.Messages {
+				if message.ID != messageID {
+					continue
+				}
+				item, quantity, err := parseOrder(message.Text.Body)
+				if err != nil {
+					return inboundMessage{}, err
+				}
+				if message.From == "" {
+					return inboundMessage{}, fmt.Errorf("inbound message %s has no sender", messageID)
+				}
+				return inboundMessage{from: message.From, item: item, quantity: quantity}, nil
+			}
+		}
+	}
+	return inboundMessage{}, fmt.Errorf("inbound message %s is not in the webhook body", messageID)
+}
+
+// parseOrder reads "order <item> <quantity>".
+func parseOrder(text string) (string, int, error) {
+	fields := strings.Fields(text)
+	if len(fields) != 3 || fields[0] != "order" {
+		return "", 0, fmt.Errorf("order text must be: order <item> <quantity>")
+	}
+	quantity, err := strconv.Atoi(fields[2])
+	if err != nil || quantity < 1 {
+		return "", 0, fmt.Errorf("order quantity is not a positive integer")
+	}
+	return fields[1], quantity, nil
+}

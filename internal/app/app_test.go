@@ -1,0 +1,280 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/YoussTech-Gn/sabar/internal/dispatch"
+	"github.com/YoussTech-Gn/sabar/internal/workflow"
+)
+
+const testSecret = "app-secret-value"
+const testToken = "provider-token-value"
+
+func TestMain(m *testing.M) {
+	stop := func() {}
+	if os.Getenv("SABAR_DATABASE_URL") == "" {
+		url, closer, err := startPostgres()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "postgres for app tests: %v\n", err)
+			os.Exit(1)
+		}
+		if err := os.Setenv("SABAR_DATABASE_URL", url); err != nil {
+			closer()
+			os.Exit(1)
+		}
+		stop = closer
+	}
+	code := m.Run()
+	stop()
+	os.Exit(code)
+}
+
+func startPostgres() (string, func(), error) {
+	name := fmt.Sprintf("sabar-app-%d", time.Now().UnixNano())
+	run := exec.Command(
+		"docker", "run", "--detach", "--rm",
+		"--name", name,
+		"--env", "POSTGRES_USER=sabar",
+		"--env", "POSTGRES_PASSWORD=sabar",
+		"--env", "POSTGRES_DB=sabar",
+		"--publish", "127.0.0.1::5432",
+		"postgres:16",
+	)
+	out, err := run.CombinedOutput()
+	if err != nil {
+		return "", nil, fmt.Errorf("docker run postgres:16: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	stop := func() {
+		_ = exec.Command("docker", "stop", name).Run()
+	}
+	portOut, err := exec.Command("docker", "port", name, "5432/tcp").CombinedOutput()
+	if err != nil {
+		stop()
+		return "", nil, err
+	}
+	hostPort := strings.TrimSpace(string(portOut))
+	if i := strings.LastIndex(hostPort, "\n"); i >= 0 {
+		hostPort = strings.TrimSpace(hostPort[i+1:])
+	}
+	url := fmt.Sprintf("postgres://sabar:sabar@%s/sabar?sslmode=disable", hostPort)
+	deadline := time.Now().Add(30 * time.Second)
+	var last error
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		store, openErr := workflow.Open(ctx, url)
+		cancel()
+		if openErr == nil {
+			_ = store.Close()
+			return url, stop, nil
+		}
+		last = openErr
+		time.Sleep(200 * time.Millisecond)
+	}
+	stop()
+	return "", nil, last
+}
+
+type inventoryFake struct {
+	mu      sync.Mutex
+	results map[string]map[string]any
+	orders  int
+}
+
+func (s *inventoryFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || r.URL.Path != "/reservations" {
+		http.NotFound(w, r)
+		return
+	}
+	key := r.Header.Get("Operation-Key")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if stored, ok := s.results[key]; ok {
+		_ = json.NewEncoder(w).Encode(stored)
+		return
+	}
+	s.orders++
+	stored := map[string]any{"operation_key": key, "outcome": "reserved"}
+	s.results[key] = stored
+	_ = json.NewEncoder(w).Encode(stored)
+}
+
+type providerFake struct {
+	mu    sync.Mutex
+	sends int
+	last  string
+}
+
+func (s *providerFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	s.mu.Lock()
+	s.sends++
+	s.last = string(raw)
+	s.mu.Unlock()
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"messages": []map[string]string{{"id": "wamid.fake"}},
+	})
+}
+
+func TestWebhookPlacesOrderAndSendsReply(t *testing.T) {
+	inv := &inventoryFake{results: map[string]map[string]any{}}
+	invServer := httptest.NewServer(inv)
+	t.Cleanup(invServer.Close)
+	prov := &providerFake{}
+	provServer := httptest.NewServer(prov)
+	t.Cleanup(provServer.Close)
+
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	cfg := Config{
+		Listen:        "127.0.0.1:0",
+		DatabaseURL:   os.Getenv("SABAR_DATABASE_URL"),
+		AppSecret:     testSecret,
+		InventoryURL:  invServer.URL,
+		ProviderURL:   provServer.URL,
+		ProviderToken: testToken,
+		ProviderPhone: "phone-1",
+		DispatchPath:  filepath.Join(t.TempDir(), "attempts.json"),
+	}
+	service, err := Open(context.Background(), cfg, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+
+	body := inboundBody("wamid.in.1", "15550001", "order rice 1")
+	req := signedRequest(body, testSecret)
+	rec := httptest.NewRecorder()
+	service.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+
+	store, err := workflow.Open(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	wf, err := store.Get(context.Background(), "wamid.in.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wf.State != workflow.Done {
+		t.Fatalf("workflow state %s", wf.State)
+	}
+
+	inv.mu.Lock()
+	orders := inv.orders
+	inv.mu.Unlock()
+	if orders != 1 {
+		t.Fatalf("inventory orders %d", orders)
+	}
+
+	prov.mu.Lock()
+	sends := prov.sends
+	sent := prov.last
+	prov.mu.Unlock()
+	if sends != 1 {
+		t.Fatalf("provider sends %d", sends)
+	}
+	if !strings.Contains(sent, Reply) {
+		t.Fatalf("reply body %s", sent)
+	}
+	if strings.Contains(sent, "reserved") || strings.Contains(sent, "confirmed") {
+		t.Fatalf("reply promised stock: %s", sent)
+	}
+
+	attempts, err := dispatch.Open(cfg.DispatchPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = attempts
+
+	logged := logs.String()
+	if strings.Contains(logged, testSecret) || strings.Contains(logged, testToken) {
+		t.Fatalf("secret appeared in logs: %s", logged)
+	}
+
+	// A repeated webhook must not place a second order or send again.
+	rec = httptest.NewRecorder()
+	service.Handler().ServeHTTP(rec, signedRequest(body, testSecret))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("repeat status %d", rec.Code)
+	}
+	inv.mu.Lock()
+	orders = inv.orders
+	inv.mu.Unlock()
+	prov.mu.Lock()
+	sends = prov.sends
+	prov.mu.Unlock()
+	if orders != 1 || sends != 1 {
+		t.Fatalf("repeat caused orders %d sends %d", orders, sends)
+	}
+}
+
+func TestConfigFromEnvRequiresSecretsWithoutPrintingThem(t *testing.T) {
+	t.Setenv("SABAR_DATABASE_URL", "postgres://example")
+	t.Setenv("SABAR_APP_SECRET", "")
+	t.Setenv("SABAR_INVENTORY_URL", "http://inventory")
+	t.Setenv("SABAR_PROVIDER_URL", "http://provider")
+	t.Setenv("SABAR_PROVIDER_TOKEN", "token")
+	t.Setenv("SABAR_PROVIDER_PHONE_ID", "phone")
+	_, err := ConfigFromEnv()
+	if err == nil {
+		t.Fatal("missing secret must fail")
+	}
+	if strings.Contains(err.Error(), "token") {
+		t.Fatalf("error named a secret value: %v", err)
+	}
+}
+
+func signedRequest(body []byte, secret string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewReader(body))
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(body)
+	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	return req
+}
+
+func inboundBody(id, from, text string) []byte {
+	payload := map[string]any{
+		"entry": []any{
+			map[string]any{
+				"changes": []any{
+					map[string]any{
+						"value": map[string]any{
+							"messages": []any{
+								map[string]any{
+									"id":   id,
+									"from": from,
+									"text": map[string]any{"body": text},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		panic(err)
+	}
+	return body
+}
