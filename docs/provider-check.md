@@ -25,7 +25,9 @@ Each section separates three kinds of statement: verified by running, read in do
 
 ## What was verified by running
 
-No command in this task called the provider. The following was read from the merged code on `main` at commit `3a1b184` and from the official pages listed below. Repository tests were not re-run for this document; they use a fake provider and a local HTTP test server, and they do not contact WhatsApp.
+No command in this task called the provider. The comparisons below were read from the merged code on `main` at commit `3a1b184` and from the official pages listed below.
+
+The repository checks were run on this branch on 19 December 2026 with Go 1.24 and a local Postgres 16: `gofmt -l .` printed nothing, `go vet ./...` exited 0, and `go test -race ./...` passed for every package with tests. Those tests use a fake provider and a local HTTP test server. They show that the code behaves as described below; they do not show how WhatsApp behaves.
 
 ## Webhook signatures
 
