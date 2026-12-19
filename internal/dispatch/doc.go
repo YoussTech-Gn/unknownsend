@@ -1,1 +1,3 @@
-package dispatch // outbound sends with a durable local reference and an observable attempt status
+// Package dispatch records an outbound attempt and its durable reference before
+// any network call, and moves attempt status only along the allowed transitions.
+package dispatch
