@@ -114,10 +114,14 @@ func (a *App) Start(ctx context.Context, messageID string) error {
 	if err != nil {
 		return err
 	}
-	order := messageID
-	a.sender.Prepare(order, inbound.from, Reply)
-	if _, err := a.dispatch.Send(order, a.sender); err != nil {
-		return err
+	// A refused order was not recorded. Telling the customer it was received
+	// would be false, so no reply is sent.
+	if result.Outcome == inventory.Received {
+		order := messageID
+		a.sender.Prepare(order, inbound.from, Reply)
+		if _, err := a.dispatch.Send(order, a.sender); err != nil {
+			return err
+		}
 	}
 	if err := a.workflows.Transition(ctx, messageID, workflow.Done); err != nil {
 		return err

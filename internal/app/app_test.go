@@ -95,6 +95,8 @@ type inventoryFake struct {
 	mu      sync.Mutex
 	results map[string]map[string]any
 	orders  int
+	outcome string
+	last    map[string]any
 }
 
 func (s *inventoryFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -102,15 +104,30 @@ func (s *inventoryFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	var body map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid order", http.StatusBadRequest)
+		return
+	}
 	key := r.Header.Get("Operation-Key")
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.last = body
 	if stored, ok := s.results[key]; ok {
 		_ = json.NewEncoder(w).Encode(stored)
 		return
 	}
 	s.orders++
-	stored := map[string]any{"outcome": "received", "order": "0-0"}
+	outcome := s.outcome
+	if outcome == "" {
+		outcome = "received"
+	}
+	stored := map[string]any{"outcome": outcome}
+	if outcome == "received" {
+		stored["order"] = "0-0"
+	} else {
+		stored["reason"] = "unknown_item"
+	}
 	s.results[key] = stored
 	_ = json.NewEncoder(w).Encode(stored)
 }
@@ -181,9 +198,14 @@ func TestWebhookPlacesOrderAndSendsReply(t *testing.T) {
 
 	inv.mu.Lock()
 	orders := inv.orders
+	posted := inv.last
 	inv.mu.Unlock()
 	if orders != 1 {
 		t.Fatalf("inventory orders %d", orders)
+	}
+	item, ok := posted["item"].(float64)
+	if !ok || item != 7 {
+		t.Fatalf("order item %#v", posted["item"])
 	}
 
 	prov.mu.Lock()
@@ -225,6 +247,66 @@ func TestWebhookPlacesOrderAndSendsReply(t *testing.T) {
 	prov.mu.Unlock()
 	if orders != 1 || sends != 1 {
 		t.Fatalf("repeat caused orders %d sends %d", orders, sends)
+	}
+}
+
+func TestRefusedOrderDoesNotSendRequestReceived(t *testing.T) {
+	inv := &inventoryFake{results: map[string]map[string]any{}, outcome: "refused"}
+	invServer := httptest.NewServer(inv)
+	t.Cleanup(invServer.Close)
+	prov := &providerFake{}
+	provServer := httptest.NewServer(prov)
+	t.Cleanup(provServer.Close)
+
+	cfg := Config{
+		Listen:        "127.0.0.1:0",
+		DatabaseURL:   os.Getenv("SABAR_DATABASE_URL"),
+		AppSecret:     testSecret,
+		InventoryURL:  invServer.URL,
+		ProviderURL:   provServer.URL,
+		ProviderToken: testToken,
+		ProviderPhone: "phone-1",
+		DispatchPath:  filepath.Join(t.TempDir(), "attempts.json"),
+	}
+	service, err := Open(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+
+	body := inboundBody("wamid.in.refused", "15550001", "order 8 1")
+	rec := httptest.NewRecorder()
+	service.Handler().ServeHTTP(rec, signedRequest(body, testSecret))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+
+	store, err := workflow.Open(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	wf, err := store.Get(context.Background(), "wamid.in.refused")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wf.State != workflow.Done {
+		t.Fatalf("workflow state %s", wf.State)
+	}
+
+	inv.mu.Lock()
+	orders := inv.orders
+	inv.mu.Unlock()
+	if orders != 1 {
+		t.Fatalf("inventory orders %d", orders)
+	}
+
+	prov.mu.Lock()
+	sends := prov.sends
+	sent := prov.last
+	prov.mu.Unlock()
+	if sends != 0 {
+		t.Fatalf("provider sends %d body %s", sends, sent)
 	}
 }
 
